@@ -1,0 +1,14 @@
+{
+  "name": "la-pyramide",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Jeu de cartes de la pyramide, à jouer entre amis sur téléphone",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
