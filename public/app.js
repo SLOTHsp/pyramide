@@ -5,6 +5,7 @@
 const BACK = 'cartes/dos/dos_carte.png';
 const STORE = 'pyramide.session';
 const NAME_STORE = 'pyramide.nom';
+const AVATAR_STORE = 'pyramide.avatar';
 
 const $app = document.getElementById('app');
 const $toasts = document.getElementById('toasts');
@@ -32,6 +33,8 @@ const home = { name: load(NAME_STORE) || '', code: urlCode, error: '', at: Date.
 
 const ui = {
   busy: false,
+  wanted: {},                     // réglages demandés, pas encore confirmés par le serveur
+  stepping: false,
   selected: new Set(),
   memoShown: false,
   swap: null,                     // première carte touchée pour un échange
@@ -48,7 +51,10 @@ const ui = {
   launch: false,                  // vol à lancer au prochain dessin
   dealtAt: 0,
   endAt: 0,
-  readyAt: 0,
+  readyAt: new Map(),             // joueur -> heure de son « prêt »
+  reactOpen: false,
+  reactUntil: 0,                  // la barre de réactions se referme seule
+  reactedAt: 0,
   picked: null,                   // { slot, at } : dernière carte touchée
   swapped: null,                  // { a, b, at }
   joined: new Map(),              // joueur -> heure d'arrivée
@@ -73,12 +79,12 @@ function h(tag, props, ...children) {
   return el;
 }
 
-function button(label, onclick, { kind = '', disabled = false, k, countdown, title } = {}) {
+function button(label, onclick, { kind = '', disabled = false, k, countdown, title, always = false } = {}) {
   // countdown : { id: 'peek' ou numéro de révélation, text: libellé sans le temps }
   return h('button', {
     type: 'button',
     class: `bouton ${kind}`,
-    disabled: disabled || ui.busy,
+    disabled: disabled || (ui.busy && !always),
     'data-k': k || label,
     'aria-label': title,
     'data-countdown': countdown && countdown.id,
@@ -104,6 +110,15 @@ function cardEl(card, extra = '') {
     }));
 }
 
+/** Avatar d'un joueur : un animal sur une pastille de couleur. */
+function avatarEl(player, extra = '') {
+  return h('span', {
+    class: `avatar teint-${player.avatar.color} ${extra}`,
+    'aria-hidden': 'true',
+    'data-avatar': player.id,
+  }, S.choices.animals[player.avatar.animal]);
+}
+
 let preloaded = null;
 function preload() {
   if (preloaded) return;
@@ -116,8 +131,8 @@ function preload() {
   }));
 }
 
-function toast(text, kind = '', ms = 3500) {
-  const el = h('div', { class: `toast ${kind}` }, text);
+function toast(text, kind = '', ms = 3500, player = null) {
+  const el = h('div', { class: `toast ${kind}` }, player && avatarEl(player), h('span', null, text));
   $toasts.append(el);
   while ($toasts.children.length > 3) $toasts.firstChild.remove();
   setTimeout(() => el.remove(), ms);
@@ -125,6 +140,7 @@ function toast(text, kind = '', ms = 3500) {
 
 /** Vibration (Android) ; sans effet là où le navigateur ne la gère pas, comme sur iPhone. */
 function buzz(pattern) {
+  if (!press.used) return;        // refusée par le navigateur avant le premier appui
   try { if (navigator.vibrate) navigator.vibrate(pattern); } catch { /* facultatif */ }
 }
 
@@ -239,7 +255,7 @@ function leaveRoom(message = '') {
   session = null;
   S = null;
   save(STORE, null);
-  Object.assign(ui, { sheet: null, dialog: null, memoShown: false, swap: null, lastEvent: null, peekUntil: 0 });
+  Object.assign(ui, { sheet: null, dialog: null, reactOpen: false, memoShown: false, swap: null, lastEvent: null, peekUntil: 0 });
   ui.selected.clear();
   ui.dismissed.clear();
   forgetFaces();
@@ -271,6 +287,9 @@ function openStream() {
   });
   on('etat', state => { applyState(state); render(); });
   on('ping', () => {});
+  on('reaction', ({ playerId, reaction }) => {
+    if (S && playerId !== S.you.id) showReaction(playerId, reaction);     // la sienne est déjà affichée
+  });
   on('sorti', ({ reason }) => leaveRoom(reason));
   source.onerror = () => {
     if (net.source !== source) return;
@@ -336,7 +355,10 @@ function applyState(state) {
   noteEvents(before, state, now);
   const known = new Set(before ? before.reveals.map(r => r.id) : []);
   const fresh = state.reveals.filter(r => !known.has(r.id));
-  if (fresh.length) ui.sheet = null;
+  if (fresh.length) {
+    ui.sheet = null;
+    ui.reactOpen = false;         // la fenêtre des cartes montrées a sa propre barre
+  }
   if (before && fresh.some(r => r.playerId !== state.you.id)) buzz(70);
   if (before && before.flipped !== state.flipped) planShows([], now);
   for (const r of planShows(state.reveals, now)) {
@@ -363,12 +385,15 @@ function applyState(state) {
       .slice(-3)
       .forEach(e => {
         const alert = e.kind === 'regard';
-        toast(e.text, alert ? 'alerte' : '', alert ? 6000 : 3500);
-        if (alert && navigator.vibrate) navigator.vibrate(80);
+        toast(e.text, alert ? 'alerte' : '', alert ? 6000 : 3500, state.players.find(p => p.id === e.playerId));
+        if (alert) buzz(80);
       });
   }
   ui.lastEvent = newest;
 }
+
+/** Prêt pour la suite : cartes mémorisées, puis « Prêt » à chaque carte. */
+const isReady = (player, state) => (state.phase === 'memo' ? player.memorized : player.ready);
 
 /** Retient l'heure de ce qui vient de se passer, pour l'animer. */
 function noteEvents(before, state, now) {
@@ -386,8 +411,10 @@ function noteEvents(before, state, now) {
   for (const p of state.players) {
     if (!before.players.some(q => q.id === p.id)) ui.joined.set(p.id, now);
   }
-  const readyCount = s => s.players.filter(p => p.ready).length;
-  if (readyCount(state) > readyCount(before)) ui.readyAt = now;
+  for (const p of state.players) {
+    const was = before.players.find(q => q.id === p.id);
+    if (was && isReady(p, state) && !isReady(was, before)) ui.readyAt.set(p.id, now);
+  }
   if (before.round === state.round && before.you.hand && state.you.hand) {
     const moved = [0, 1, 2, 3].filter(i => before.you.hand[i] !== state.you.hand[i]);
     if (moved.length === 2) ui.swapped = { a: moved[0], b: moved[1], at: now };
@@ -418,6 +445,61 @@ async function share() {
   } catch {
     toast(`Envoie ce lien : ${url}`, '', 10_000);
   }
+}
+
+/** Envoi sans attendre : la réaction s'affiche tout de suite chez soi. */
+function react(reaction) {
+  const now = Date.now();
+  if (!session || !S || now - ui.reactedAt < 300) return;
+  ui.reactedAt = now;
+  ui.reactUntil = now + 4000;
+  const current = session;
+  showReaction(S.you.id, reaction);
+  api('api/action', { ...current, type: 'reagir', reaction }).catch(error => {
+    if (session === current && isGone(error)) leaveRoom(error.message);
+  });
+}
+
+function closeReactions() {
+  ui.reactOpen = false;
+  const bar = $app.querySelector('.reactions.volet');
+  if (bar) bar.remove();
+  const opener = $app.querySelector('[data-k="reagir"]');
+  if (opener) opener.setAttribute('aria-expanded', 'false');
+}
+
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+/**
+ * Boutons + et − : chaque appui compte, même si le serveur n'a pas encore répondu.
+ * La valeur voulue s'affiche tout de suite, puis elle est envoyée.
+ */
+async function step(name, delta, min, max) {
+  const value = ui.wanted[name] ?? S.options[name];
+  const target = Math.min(max, Math.max(min, value + delta));
+  if (target === value) return;
+  ui.wanted[name] = target;
+  render();
+  if (ui.stepping) return;
+  ui.stepping = true;
+  try {
+    while (session && S && S.phase === 'salon') {
+      const [next] = Object.entries(ui.wanted);
+      if (!next) break;
+      if (ui.busy) { await pause(40); continue; }
+      if (!await act('options', { [next[0]]: next[1] })) break;     // refusé : retour à la valeur du serveur
+      if (ui.wanted[next[0]] === next[1]) delete ui.wanted[next[0]];
+    }
+  } finally {
+    ui.wanted = {};
+    ui.stepping = false;
+    render();
+  }
+}
+
+async function chooseAvatar(change) {
+  while (ui.busy) await pause(40);
+  if (await act('avatar', change)) save(AVATAR_STORE, me().avatar);
 }
 
 function toggleCard(slot) {
@@ -535,13 +617,13 @@ function homeScreen() {
     else if (code.length !== 4) home.error = 'Le code de partie fait 4 caractères. Sinon, crée une partie.';
     else {
       const token = session && session.code === code ? session.token : undefined;
-      return enter('api/rejoindre', { name: home.name, code, token });
+      return enter('api/rejoindre', { name: home.name, code, token, avatar: load(AVATAR_STORE) });
     }
     render();
   };
   const create = () => {
     if (!home.name.trim()) { home.error = 'Écris ton prénom.'; return render(); }
-    enter('api/creer', { name: home.name });
+    enter('api/creer', { name: home.name, avatar: load(AVATAR_STORE) });
   };
   // La pyramide se pose carte par carte, puis le sommet se retourne.
   let dealt = 0;
@@ -577,33 +659,75 @@ function homeScreen() {
     h('div', { class: 'separation formulaire' }, button('Créer une partie', create)));
 }
 
+const REACTION_NAMES = ['Mort de rire', 'Choqué', 'Menteur', 'Bravo', 'En feu', 'Santé'];
+
+function reactionBar(kind) {
+  return h('div', { class: `reactions ${kind}`, role: 'group', 'aria-label': 'Réactions' },
+    S.choices.reactions.map((emoji, i) => h('button', {
+      type: 'button', class: 'reaction', 'aria-label': REACTION_NAMES[i], 'data-k': `reaction-${kind}-${i}`,
+      onclick: () => react(i),
+    }, emoji)));
+}
+
+/** Les joueurs autour de la table : un anneau doré quand ils sont prêts. */
+function seatsEl() {
+  const showing = p => S.reveals.some(r => r.playerId === p.id);
+  const done = S.phase === 'jeu' && S.flipped === S.total;
+  const status = p => (!p.online ? 'déconnecté' : isReady(p, S) && !done ? 'prêt' : showing(p) ? 'montre ses cartes' : 'pas prêt');
+  return h('button', {
+    type: 'button', class: 'tablee', 'data-k': 'tablee',
+    'aria-label': `Joueurs : ${S.players.map(p => (done ? p.name : `${p.name} ${status(p)}`)).join(', ')}`,
+    onclick: () => { ui.sheet = 'menu'; render(); },
+  }, S.players.map(p => {
+    const ready = p.online && isReady(p, S) && !done;
+    return h('span', { class: 'siege' },
+      play(avatarEl(p, `${ready ? 'pret' : ''} ${p.online ? '' : 'parti'} ${showing(p) ? 'montreur' : ''}`),
+        'rebondit-fort', ui.readyAt.get(p.id), 420),
+      h('span', { class: 'prenom' }, p.id === S.you.id ? 'Toi' : p.name));
+  }));
+}
+
 function topBar() {
   return h('header', { class: 'barre' },
     h('button', { type: 'button', class: 'bouton petit', onclick: share, 'data-k': 'partager', 'aria-label': `Partager la partie ${S.code}` },
       'Partie', h('span', { class: 'code' }, S.code)),
-    button(`Joueurs (${S.players.length})`, () => { ui.sheet = 'menu'; render(); }, { kind: 'petit', k: 'menu' }));
+    h('button', {
+      type: 'button', class: 'bouton petit rond', 'data-k': 'reagir', 'aria-label': 'Réagir',
+      'aria-expanded': String(ui.reactOpen),
+      onclick: () => {
+        ui.reactOpen = !ui.reactOpen;
+        ui.reactUntil = Date.now() + 6000;
+        render();
+      },
+    }, S.choices.reactions[0]),
+    button(`Joueurs (${S.players.length})`, () => { ui.sheet = 'menu'; render(); }, { kind: 'petit', k: 'menu' }),
+    ui.reactOpen && reactionBar('volet'));
 }
 
 function playerList() {
   return h('ul', { class: 'liste' }, S.players.map(p =>
     play(h('li', { class: p.online ? '' : 'absent' },
+      avatarEl(p),
       h('span', { class: 'nom' }, p.name, p.id === S.you.id ? ' (toi)' : ''),
       !p.online && h('span', { class: 'etiquette' }, 'déconnecté'),
       S.reveals.some(r => r.playerId === p.id) && h('span', { class: 'etiquette' }, 'montre ses cartes'),
       S.phase === 'jeu' && p.online && p.ready && h('span', { class: 'etiquette' }, 'prêt'),
       p.id === S.hostId && h('span', { class: 'etiquette' }, 'hôte'),
+      p.id === S.you.id &&
+        button('Avatar', () => { ui.sheet = 'avatar'; render(); }, { kind: 'petit', k: 'avatar', title: 'Changer mon avatar' }),
       isHost() && p.id !== S.you.id &&
         button('Retirer', () => askKick(p), { kind: 'petit', k: `retirer-${p.id}` })),
     'arrive', ui.joined.get(p.id), 420)));
 }
 
 function lobbyScreen() {
-  const { floors, minFloors, maxFloors, decks, maxDecks, recitation } = S.options;
+  const { minFloors, maxFloors, maxDecks, recitation } = S.options;
+  const { floors, decks } = { ...S.options, ...ui.wanted };
   // Réglage chiffré : l'hôte a les boutons, les autres voient seulement la valeur.
   const stepper = (label, name, value, min, max, keys) => h('div', { class: 'compteur' },
-    isHost() && button('−', () => act('options', { [name]: value - 1 }), { disabled: value <= min, k: keys[0], title: `Moins : ${label}` }),
+    isHost() && button('−', () => step(name, -1, min, max), { always: true, disabled: value <= min, k: keys[0], title: `Moins : ${label}` }),
     h('output', { 'data-k': keys[2] }, String(value)),
-    isHost() && button('+', () => act('options', { [name]: value + 1 }), { disabled: value >= max, k: keys[1], title: `Plus : ${label}` }));
+    isHost() && button('+', () => step(name, 1, min, max), { always: true, disabled: value >= max, k: keys[1], title: `Plus : ${label}` }));
   const cards = floors * (floors + 1) / 2;
   const alone = S.players.length < 2;
   const host = S.players.find(p => p.id === S.hostId);
@@ -743,7 +867,7 @@ function handPanel() {
           () => act('pret', { expected: S.flipped, value: !S.you.ready }),
           { kind: S.you.ready ? '' : 'principal', k: 'pret' });
         readyButton.setAttribute('aria-pressed', String(S.you.ready));
-        play(readyButton, 'rebondit', ui.readyAt, 320);
+        play(readyButton, 'rebondit', Math.max(0, ...ui.readyAt.values()), 320);
       }
     }
   }
@@ -764,6 +888,7 @@ function handPanel() {
   }
 
   return h('section', { class: 'main-joueur', 'aria-label': 'Tes cartes' },
+    seatsEl(),
     h('div', { class: 'cartes-main' }, [0, 1, 2, 3].map(slot =>
       handSlot(slot, visible.get(slot) || null,
         { selectable: !memorising, swappable: memorising && ui.memoShown }))),
@@ -803,7 +928,7 @@ function handsList(interactive) {
     const mine = interactive && p.id === S.you.id;
     const chosen = mine ? selectedSlots().find(s => !p.cards[s]) : undefined;
     return h('section', { class: 'joueur-main' },
-      h('h3', null, p.id === S.you.id ? `${p.name} (toi)` : p.name),
+      h('h3', { class: 'avec-avatar' }, avatarEl(p), h('span', null, p.id === S.you.id ? `${p.name} (toi)` : p.name)),
       h('div', { class: 'cartes-main' }, p.cards.map((card, slot) =>
         h('button', {
           type: 'button',
@@ -878,7 +1003,8 @@ function revealSheet() {
       fill.style.setProperty('--from', String(Math.min(1, left / r.totalMs)));
       fill.style.setProperty('animation-duration', `${left}ms`);
       return h('section', { class: `montre ${several ? 'serre' : ''}` },
-        h('h2', null, mine ? 'Tu montres' : `${r.name} montre`),
+        h('h2', { class: 'avec-avatar' }, avatarEl(S.players.find(p => p.id === r.playerId)),
+          h('span', null, mine ? 'Tu montres' : `${r.name} montre`)),
         stageEl(r, S.current),
         h('div', { class: 'minuteur', 'aria-hidden': 'true' }, fill),
         (mine || isHost()) && button(
@@ -887,8 +1013,10 @@ function revealSheet() {
           { kind: 'petit', disabled: waiting, k: `recacher-${r.playerId}`, countdown: waiting ? { id: r.id, text: label } : undefined }));
     }),
     h('p', { class: 'consigne' }, 'Retiens-les : elles gardent leur place.'),
-    button('Fermer', () => { S.reveals.forEach(r => ui.dismissed.add(r.id)); render(); },
-      { kind: 'principal', k: 'fermer-montre' }));
+    h('div', { class: 'pied-montre' },
+      reactionBar('ligne'),
+      button('Fermer', () => { S.reveals.forEach(r => ui.dismissed.add(r.id)); render(); },
+        { kind: 'principal', k: 'fermer-montre' })));
 }
 
 function dialogSheet() {
@@ -914,9 +1042,29 @@ function menuSheet() {
         h('li', null, '« Je l’ai » et le compte des gorgées se font à voix haute.'),
         h('li', null, 'Si quelqu’un dit « bluff », touche la ou les cartes concernées, puis « Montrer à tous ». Elles se recachent seules après 10 secondes et restent dans ta main, à la même place.'),
         h('li', null, 'Quand chacun a fini de discuter, tout le monde touche « Prêt » : la carte suivante se retourne dès que le dernier est prêt, et les téléphones vibrent.'),
+        h('li', null, 'Le bouton 😂 envoie une réaction à toute la table.'),
         h('li', null, 'Revoir une carte coûte 1 gorgée par carte, et tout le monde est prévenu.'),
         h('li', null, 'À la fin, si la récitation est activée, chacun redit ses cartes avant de les retourner.')),
       button('Fermer', close, { kind: 'principal', k: 'fermer' }));
+  }
+  if (ui.sheet === 'avatar') {
+    const { animals, colors } = S.choices;
+    const mine = me().avatar;
+    const owner = i => S.players.find(p => p.id !== S.you.id && p.avatar.animal === i);
+    return sheet('Mon avatar',
+      h('h2', { class: 'avec-avatar' }, avatarEl(me(), 'grand'), h('span', null, 'Ton avatar')),
+      h('div', { class: 'animaux', role: 'group', 'aria-label': 'Animal' }, animals.map((emoji, i) => h('button', {
+        type: 'button', class: `animal ${i === mine.animal ? 'choisi' : ''}`, 'data-k': `animal-${i}`,
+        disabled: Boolean(owner(i)), 'aria-pressed': String(i === mine.animal),
+        'aria-label': owner(i) ? `${emoji}, pris par ${owner(i).name}` : emoji,
+        onclick: () => chooseAvatar({ animal: i }),
+      }, emoji))),
+      h('div', { class: 'couleurs', role: 'group', 'aria-label': 'Couleur' }, Array.from({ length: colors }, (_, i) => h('button', {
+        type: 'button', class: `couleur teint-${i} ${i === mine.color ? 'choisi' : ''}`, 'data-k': `couleur-${i}`,
+        'aria-pressed': String(i === mine.color), 'aria-label': `Couleur ${i + 1}`,
+        onclick: () => chooseAvatar({ color: i }),
+      }))),
+      button('C’est moi', close, { kind: 'principal', k: 'fermer' }));
   }
   if (ui.sheet !== 'menu') return null;
   return sheet('Joueurs',
@@ -978,7 +1126,29 @@ function screen() {
   return [view, banner(), overlay];
 }
 
+// L'écran est redessiné quand un autre joueur agit. Si un doigt est posé à ce
+// moment-là, le bouton disparaîtrait avant la fin de l'appui et l'appui serait perdu :
+// on attend donc que le doigt se lève (sans jamais attendre longtemps).
+const press = { at: 0, waiting: false, used: false };
+
+function releasePress() {
+  setTimeout(() => {
+    press.at = 0;
+    if (press.waiting) render();
+  }, 50);
+}
+document.addEventListener('pointerdown', () => { press.at = Date.now(); }, true);
+document.addEventListener('pointerup', releasePress, true);
+document.addEventListener('pointercancel', releasePress, true);
+document.addEventListener('click', () => { press.used = true; }, true);
+
 function render() {
+  if (press.at && Date.now() - press.at < 700) {
+    if (!press.waiting) setTimeout(() => { if (press.waiting) render(); }, 750);
+    press.waiting = true;
+    return;
+  }
+  press.waiting = false;
   const focus = document.activeElement && document.activeElement.dataset.k;
   const scrolls = new Map([...$app.querySelectorAll('[data-scroll]')].map(el => [el.dataset.scroll, el.scrollTop]));
   drawnTimeKey = timeKey();
@@ -1004,6 +1174,7 @@ function render() {
 
 setInterval(() => {
   if (!session) return;
+  if (ui.reactOpen && Date.now() > ui.reactUntil && !press.at) closeReactions();
   if (timeKey() !== drawnTimeKey) return render();
   // Les comptes à rebours changent sans redessiner l'écran.
   for (const el of $app.querySelectorAll('[data-countdown]')) {
@@ -1045,9 +1216,14 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 document.addEventListener('pointerdown', keepAwake);
+document.addEventListener('pointerdown', event => {
+  // Toucher ailleurs referme les réactions, sans redessiner sous le doigt.
+  if (ui.reactOpen && !event.target.closest('.reactions, [data-k="reagir"]')) closeReactions();
+});
 document.addEventListener('keydown', event => {
   if (event.key !== 'Escape' || !session || !S) return;
-  if (ui.dialog) ui.dialog = null;
+  if (ui.reactOpen) ui.reactOpen = false;
+  else if (ui.dialog) ui.dialog = null;
   else if (ui.sheet) ui.sheet = null;
   else S.reveals.forEach(r => ui.dismissed.add(r.id));
   render();

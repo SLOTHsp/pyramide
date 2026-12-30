@@ -225,3 +225,26 @@ test('prêt par le réseau : la carte se retourne dès que le dernier est prêt'
   await until(() => a.state.flipped === 3, 'retournement à la déconnexion');
   assert.equal((await act(host, 'pret', { expected: 3, value: true })).status, 400);   // plus de carte à retourner
 });
+
+test('réaction reçue par toute la table, sans nouvel état', async t => {
+  const s = await boot();
+  t.after(s.close);
+  const host = (await s.post('/api/creer', { name: 'Ana', avatar: { animal: 4, color: 2 } })).data;
+  const bob = (await s.post('/api/rejoindre', { code: host.code, name: 'Bob', avatar: { animal: 4, color: 2 } })).data;
+  const other = (await s.post('/api/creer', { name: 'Zoé' })).data;
+  const [a, b, z] = [host, bob, other].map(p => listen(s.base, p));
+  await until(() => a.state?.players.every(p => p.online) && b.state && z.state, 'en ligne');
+  assert.deepEqual(a.state.players[0].avatar, { animal: 4, color: 2 });
+  assert.notEqual(a.state.players[1].avatar.animal, 4);
+  const { version } = a.state;
+  assert.equal((await s.post('/api/action', { ...bob, type: 'reagir', reaction: 1 })).status, 200);
+  const got = c => c.events.filter(e => e.name === 'reaction').map(e => e.data);
+  await until(() => got(a).length === 1 && got(b).length === 1, 'réaction reçue');
+  assert.deepEqual(got(a)[0], { playerId: b.state.you.id, reaction: 1 });
+  assert.equal(got(z).length, 0);                                               // pas dans une autre partie
+  assert.equal(a.state.version, version);
+  assert.equal((await s.post('/api/action', { ...bob, type: 'reagir', reaction: 1 })).data.code, 'perime');
+  assert.equal((await s.post('/api/action', { ...bob, type: 'avatar', animal: 4 })).status, 400);
+  assert.equal((await s.post('/api/action', { ...bob, type: 'avatar', animal: 9, color: 0 })).status, 200);
+  await until(() => a.state.players[1].avatar.animal === 9, 'nouvel avatar visible');
+});

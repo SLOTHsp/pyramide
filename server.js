@@ -95,6 +95,13 @@ function createServer(options = {}) {
     }
   }
 
+  /** Envoie un événement passager à toute la table, sans toucher à l'état. */
+  function relay(room, event, data) {
+    for (const player of room.players) {
+      for (const res of streams.get(player.id) || []) send(res, event, data);
+    }
+  }
+
   /** Ferme les écrans d'un joueur parti, retiré ou connecté ailleurs. */
   function disconnect(playerId, reason) {
     const set = streams.get(playerId);
@@ -136,7 +143,7 @@ function createServer(options = {}) {
     }
     let code;
     do code = game.randomCode(); while (rooms.has(code));
-    const { room, player } = game.createRoom(code, body.name, clock());
+    const { room, player } = game.createRoom(code, body.name, clock(), body.avatar);
     rooms.set(code, room);
     return { code, token: player.token };
   }
@@ -146,7 +153,7 @@ function createServer(options = {}) {
     const known = game.findByToken(room, body.token);
     if (known) return { code: room.code, token: known.token };
     const before = new Set(room.players.map(p => p.id));
-    const player = game.join(room, body.name, clock());
+    const player = game.join(room, body.name, clock(), body.avatar);
     if (before.has(player.id)) {
       disconnect(player.id, 'Ta place a été reprise depuis un autre appareil.');
     }
@@ -172,6 +179,11 @@ function createServer(options = {}) {
     },
     reciter: (r, p, b) => game.recite(r, p, b.slot),
     salon: (r, p) => game.backToLobby(r, p),
+    avatar: (r, p, b) => game.setAvatar(r, p, { animal: b.animal, color: b.color }),
+    reagir: (r, p, b, now) => {
+      relay(r, 'reaction', game.react(r, p, b.reaction, now));
+      return 'sans-changement';
+    },
     hote: (r, p, b, now) => game.claimHost(r, p, now),
     exclure: (r, p, b) => {
       game.kick(r, p, b.target);

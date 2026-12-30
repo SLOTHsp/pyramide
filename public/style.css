@@ -110,7 +110,7 @@ h3 { font-size: 1rem; font-weight: 800; }
 .scene {
   position: relative; flex: 1; min-height: 220px;
   container-type: size;
-  margin: 4px 10px;
+  margin: 4px 10px 26px;
   display: flex; align-items: flex-end; justify-content: center;
 }
 .pyramide {
@@ -163,6 +163,13 @@ h3 { font-size: 1rem; font-weight: 800; }
 
 /* Petits écrans : la place va à la pyramide */
 @media (max-height: 700px) {
+  .main-joueur .prenom { display: none; }
+  .main-joueur .tablee { margin-top: -22px; }
+  .table .scene { margin-bottom: 20px; }
+  .main-joueur .siege .avatar { --t: min(30px, 8.4vw); }
+  .feuille .pied-montre { flex-direction: row; gap: 6px; }
+  .feuille .pied-montre .reactions { flex: 1; padding: 0 2px; gap: 0; }
+  .feuille .pied-montre .bouton { width: auto; padding-inline: 10px; }
   .feuille:has(.serre) { max-height: 97vh; max-height: 97dvh; padding: 10px 16px; gap: 8px; }
   .feuille:has(.serre) > .consigne { display: none; }
   .feuille .montre.serre .emplacement { --l: 44px; }
@@ -213,7 +220,7 @@ h3 { font-size: 1rem; font-weight: 800; }
   display: flex; flex-direction: column; gap: 14px;
 }
 .feuille > * { flex-shrink: 0; }
-.feuille > [data-k="fermer-montre"] { position: sticky; bottom: 0; z-index: 1; }
+
 .montre { display: flex; flex-direction: column; gap: 10px; align-items: center; }
 .montre .cartes-main { gap: 12px; }
 .montre .emplacement { --l: min(20vw, 92px); }
@@ -238,6 +245,67 @@ h3 { font-size: 1rem; font-weight: 800; }
 .toast { background: var(--blanc); color: var(--nuit); border-radius: 14px; padding: 10px 14px; font-weight: 800; box-shadow: 0 6px 18px rgba(0, 0, 0, .4); }
 .toast.alerte { background: var(--or); font-size: 1.05rem; font-weight: 900; }
 .toast.probleme { background: var(--rouge); color: var(--blanc); }
+
+/* ---------- Avatars ---------- */
+.avatar, .animal, .reaction, .rond, .emoji { font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif; }
+.avatar {
+  --t: 34px; display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: var(--t); height: var(--t); border-radius: 50%; font-size: calc(var(--t) * .6); line-height: 1;
+}
+.avatar.grand { --t: 64px; }
+.teint-0 { background: #ff7a6b; }
+.teint-1 { background: #ff9f43; }
+.teint-2 { background: #a3d95b; }
+.teint-3 { background: #3ecf8e; }
+.teint-4 { background: #41c7e8; }
+.teint-5 { background: #6c8cff; }
+.teint-6 { background: #b07cff; }
+.teint-7 { background: #ff7ac8; }
+.avec-avatar { display: flex; align-items: center; gap: 10px; }
+.montre .avec-avatar { justify-content: center; }
+.toast { display: flex; align-items: center; gap: 10px; }
+.toast .avatar { --t: 28px; }
+
+/* Les joueurs, assis au bord de la table */
+.tablee {
+  display: flex; justify-content: center; gap: 4px; width: 100%; margin-top: -30px; padding: 0;
+  background: none; border: 0; position: relative; z-index: 3;
+}
+.siege { flex: 0 1 52px; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 3px; }
+.siege .avatar { --t: min(38px, 10vw); position: relative; border: 3px solid var(--nuit-haute); box-sizing: content-box; }
+.siege .pret { border-color: var(--or); }
+.siege .pret::after {
+  content: ""; position: absolute; right: -5px; bottom: -4px; width: 16px; height: 16px; border-radius: 50%;
+  background: var(--or) url("coche.svg") center / 11px no-repeat;
+}
+.siege .parti { filter: grayscale(1); opacity: .45; }
+.siege .montreur { border-color: var(--blanc); }
+.prenom { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .7rem; line-height: 1.1; color: var(--lavande); }
+
+.animaux { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.animal { min-height: 56px; font-size: 1.9rem; line-height: 1; background: var(--nuit); border: 3px solid transparent; border-radius: 16px; }
+.animal:disabled { opacity: .25; }
+.animal.choisi { border-color: var(--or); }
+.couleurs { display: flex; justify-content: space-between; gap: 6px; }
+.couleur { flex: 1; max-width: 44px; aspect-ratio: 1; border: 3px solid transparent; border-radius: 50%; }
+.couleur.choisi { border-color: var(--blanc); }
+
+/* ---------- Réactions ---------- */
+.barre { position: relative; }
+.bouton.rond { width: 44px; padding: 0; font-size: 1.3rem; flex: none; }
+.reactions { display: flex; justify-content: space-between; gap: 4px; }
+.reaction { flex: 1; min-width: 0; min-height: 44px; padding: 0; font-size: 1.6rem; line-height: 1; background: none; border: 0; border-radius: 12px; }
+.reaction:active { transform: scale(1.3); }
+.reactions.volet {
+  position: absolute; z-index: 14; top: calc(100% + 6px); left: 12px; right: 12px; padding: 4px 8px;
+  background: var(--nuit-haute); border: 2px solid var(--trait); border-radius: 18px; box-shadow: 0 8px 20px rgba(0, 0, 0, .45);
+}
+.reactions.ligne { background: var(--nuit); border-radius: 14px; padding: 0 6px; }
+.pied-montre { position: sticky; bottom: 0; z-index: 2; display: flex; flex-direction: column; gap: 10px; }
+#reactions { position: fixed; inset: 0; z-index: 28; overflow: hidden; pointer-events: none; }
+.envol { position: absolute; width: 88px; margin: -20px 0 0 -44px; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.envol .emoji { font-size: 2.6rem; line-height: 1.1; }
+.envol .qui { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 8px; border-radius: 8px; background: var(--nuit); font-size: .75rem; font-weight: 800; }
 
 /* ---------- Effets ---------- */
 #fx { position: fixed; inset: 0; z-index: 12; overflow: hidden; pointer-events: none; }
@@ -349,10 +417,28 @@ h3 { font-size: 1rem; font-weight: 800; }
 @keyframes monte { from { transform: translateY(60%); } }
 .arrive { animation: arrive .42s cubic-bezier(.3, 1.4, .5, 1) both; }
 @keyframes arrive { from { opacity: 0; transform: translateX(-40px); } }
+.rebondit-fort { animation: rebondit-fort .42s cubic-bezier(.3, 1.5, .5, 1) both; }
+@keyframes rebondit-fort { 40% { transform: translateY(-10px) scale(1.25); } }
 .rebondit { animation: rebondit .32s ease-out both; }
 @keyframes rebondit { 40% { transform: scale(1.05); } }
 .toast { animation: toast .3s cubic-bezier(.3, 1.4, .5, 1) both; }
 @keyframes toast { from { opacity: 0; transform: translateY(-24px); } }
+
+/* Téléphone à l'horizontale : la pyramide à gauche, la main à droite */
+@media (orientation: landscape) and (max-height: 500px) {
+  .table { max-width: none; display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) min(46vw, 380px); }
+  .table > .barre { padding-inline: max(12px, env(safe-area-inset-left)) 12px; }
+  .table .scene { min-height: 0; margin-bottom: 8px; }
+  .table .scene::before { bottom: -8px; }
+  .table .main-joueur {
+    grid-area: 1 / 2 / 3 / 3; border-radius: 22px 0 0 22px; justify-content: center;
+    padding-right: max(12px, env(safe-area-inset-right));
+  }
+  .table .main-joueur .tablee { margin-top: 0; }
+  .table .emplacement { --l: min(9vw, 11vh, 70px); --l: min(9vw, 11dvh, 70px); }
+  .table .main-joueur .bouton { min-height: 38px; }
+  .table .main-joueur .consigne { font-size: .75rem; }
+}
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }

@@ -473,3 +473,47 @@ test('réglage des paquets : limites, hôte, et étages ramenés au possible', (
   g.backToLobby(t.room, t.host);
   assert.equal(t.room.decks, 3);                                    // gardé pour la partie suivante
 });
+
+test('avatars : animal unique, préférence respectée, valeurs invalides ignorées', () => {
+  const { room, player } = g.createRoom('AVAT', 'Ana', tick(), { animal: 3, color: 5 });
+  assert.deepEqual(player.avatar, { animal: 3, color: 5 });
+  const bob = g.join(room, 'Bob', now, { animal: 3, color: 5 });                // déjà pris : un autre animal
+  assert.notEqual(bob.avatar.animal, 3);
+  assert.equal(bob.avatar.color, 5);
+  for (const [i, bad] of [null, 'x', { animal: -1, color: 99 }, { animal: '2' }, [], { animal: 1.5, color: null }].entries()) {
+    const p = g.join(room, `P${i}`, now, bad);
+    assert.ok(Number.isInteger(p.avatar.animal) && p.avatar.animal >= 0 && p.avatar.animal < g.ANIMALS.length);
+    assert.ok(Number.isInteger(p.avatar.color) && p.avatar.color >= 0 && p.avatar.color < L.colors);
+  }
+  assert.equal(new Set(room.players.map(p => p.avatar.animal)).size, 8);
+  const taken = room.players[2].avatar.animal;
+  refuses(() => g.setAvatar(room, player.id, { animal: taken }), /déjà pris/);
+  refuses(() => g.setAvatar(room, player.id, { animal: 16 }), /inconnu/);
+  refuses(() => g.setAvatar(room, player.id, { color: '1' }), /inconnu/);
+  assert.deepEqual(player.avatar, { animal: 3, color: 5 });
+  g.setAvatar(room, player.id, { color: 1 });
+  g.setAvatar(room, player.id, { animal: 3 });                                  // le sien : permis
+  assert.deepEqual(g.view(room, bob.id, now).players[0].avatar, { animal: 3, color: 1 });
+});
+
+test('avatars : il y a une couleur par teinte dans la feuille de style', () => {
+  const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'style.css'), 'utf8');
+  for (let i = 0; i < L.colors; i++) assert.ok(css.includes(`.teint-${i} `), `teint-${i}`);
+  assert.equal(new Set(g.ANIMALS).size, g.ANIMALS.length);
+  assert.ok(g.ANIMALS.length >= 2 * L.maxPlayers);
+});
+
+test('réactions : relayées sans changer la partie, et limitées', () => {
+  const t = started(2);
+  const before = JSON.stringify(g.view(t.room, t.ids[1], now));
+  assert.deepEqual(g.react(t.room, t.host, 2, tick()), { playerId: t.host, reaction: 2 });
+  refuses(() => g.react(t.room, t.host, 2, now + 100), /Doucement/);
+  g.react(t.room, t.ids[1], 0, now + 100);                                      // chacun sa limite
+  for (const bad of [-1, 6, '0', null, undefined, 0.5]) refuses(() => g.react(t.room, t.host, bad, now + 5000), /inconnue/);
+  assert.equal(JSON.stringify(g.view(t.room, t.ids[1], now - 60_000)), before);
+  const from = tick();
+  let sent = 0;
+  for (let i = 0; i < 30; i++) try { g.react(t.room, t.host, 1, from + i * 300); sent++; } catch { /* limité */ }
+  assert.equal(sent, L.reactionBurst);
+  g.react(t.room, t.host, 1, from + L.reactionWindowMs + 1);
+});

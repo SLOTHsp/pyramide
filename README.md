@@ -40,7 +40,7 @@ C'est le lien à envoyer à tes amis.
 
 1. Une personne entre son prénom et touche **Créer une partie** : elle devient l'hôte.
 2. Elle touche **Envoyer le lien aux amis**. Chacun entre son prénom et rejoint (2 à 8 joueurs).
-3. L'hôte choisit les étages et le nombre de paquets (1 à 4), active ou non la récitation, puis distribue.
+3. Chacun peut choisir son avatar avec le bouton **Avatar**, à côté de son prénom. L'hôte choisit les étages et le nombre de paquets (1 à 4), active ou non la récitation, puis distribue.
 4. Chacun regarde ses 4 cartes, rangées du 2 à l'As. Pour changer l'ordre, touche deux cartes : elles s'échangent. Mémorise leur place, puis touche **J'ai mémorisé** (l'ordre est alors fixé).
 5. L'hôte retourne la première carte. « Je l'ai », « bluff » et les gorgées se disent à voix haute.
 6. Après un « bluff » : touche la ou les cartes, puis **Montrer à tous**. Tout le monde les voit pendant 10 secondes, puis elles se recachent toutes seules (le propriétaire ou l'hôte peut les recacher dès 4 secondes). Elles restent dans ta main, à la même place. Montrer des cartes remet tous les « Prêt » à zéro.
@@ -58,6 +58,8 @@ Avec plusieurs paquets, une même carte peut sortir plusieurs fois, et un joueur
 ## Bon à savoir
 
 - La vibration marche sur la plupart des téléphones Android. Les iPhone ne la permettent pas : à la place, l'écran fait un bref éclair doré à chaque carte retournée.
+- Les joueurs sont affichés au bord de la table : un anneau doré et une coche signalent ceux qui sont prêts.
+- Le bouton 😂 envoie une réaction qui s'affiche chez tout le monde. Il y a une limite de 12 réactions toutes les 10 secondes par joueur.
 - Après un « bluff », l'écran compare les cartes montrées à celle de la pyramide et annonce « C'est la bonne ! » ou « Raté ! ».
 - Si le téléphone est réglé sur « réduire les animations », les cartes changent sans mouvement ni confettis.
 - Un joueur déconnecté n'est pas attendu pour le « Prêt » ; s'il revient, il doit le toucher à son tour.

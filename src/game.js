@@ -21,6 +21,10 @@ const LIMITS = Object.freeze({
   reclaimAfterMs: 5_000,   // reprise d'un joueur déconnecté depuis un autre appareil
   claimHostAfterMs: 20_000,
   events: 40,
+  colors: 8,               // teintes d'avatar définies dans style.css
+  reactionGapMs: 250,      // anti-spam : au plus une réaction toutes les 250 ms…
+  reactionBurst: 12,       // … et 12 par période de 10 secondes
+  reactionWindowMs: 10_000,
 });
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -47,6 +51,10 @@ function cardStrength(card) {
 }
 
 const sortCards = cards => cards.slice().sort((a, b) => cardStrength(a) - cardStrength(b));
+
+/** Deux fois plus d'animaux que de joueurs : chacun a toujours le choix. */
+const ANIMALS = Object.freeze(['🦊', '🐼', '🐸', '🐵', '🦁', '🐯', '🐨', '🐷', '🐙', '🦄', '🐺', '🐔', '🐧', '🦉', '🐢', '🦈']);
+const REACTIONS = Object.freeze(['😂', '😱', '🤥', '👏', '🔥', '🍻']);
 
 class GameError extends Error {
   constructor(message, code = 'refus') {
@@ -100,8 +108,29 @@ function randomCode(length = 4) {
   return code;
 }
 
-function newPlayer(name, now) {
+const isIndex = (value, length) => Number.isInteger(value) && value >= 0 && value < length;
+
+/** Avatar souhaité s'il est libre ; sinon un animal et une couleur que personne n'a. */
+function pickAvatar(players, wanted) {
+  const free = (length, key) => {
+    const all = Array.from({ length }, (_, i) => i);
+    const unused = all.filter(i => !players.some(p => p.avatar[key] === i));
+    const from = unused.length ? unused : all;
+    return from[crypto.randomInt(from.length)];
+  };
+  const wish = wanted && typeof wanted === 'object' ? wanted : {};
+  const available = isIndex(wish.animal, ANIMALS.length) &&
+    !players.some(p => p.avatar.animal === wish.animal);
   return {
+    animal: available ? wish.animal : free(ANIMALS.length, 'animal'),
+    color: isIndex(wish.color, LIMITS.colors) ? wish.color : free(LIMITS.colors, 'color'),
+  };
+}
+
+function newPlayer(name, now, avatar) {
+  return {
+    avatar,
+    reactedAt: [],       // heures des dernières réactions
     id: crypto.randomBytes(6).toString('hex'),
     token: crypto.randomBytes(18).toString('base64url'),
     name,
@@ -120,8 +149,8 @@ function addEvent(room, kind, text, playerId = null) {
   if (room.events.length > LIMITS.events) room.events.shift();
 }
 
-function createRoom(code, rawName, now) {
-  const host = newPlayer(cleanName(rawName), now);
+function createRoom(code, rawName, now, avatar) {
+  const host = newPlayer(cleanName(rawName), now, pickAvatar([], avatar));
   const room = {
     code,
     phase: 'salon',
@@ -164,7 +193,7 @@ function requirePhase(room, ...phases) {
 }
 
 /** Rejoindre une partie, ou reprendre la place d'un joueur déconnecté. */
-function join(room, rawName, now) {
+function join(room, rawName, now, avatar) {
   const name = cleanName(rawName);
   const existing = room.players.find(p => nameKey(p.name) === nameKey(name));
   if (existing) {
@@ -179,10 +208,32 @@ function join(room, rawName, now) {
     'La partie a déjà commencé. Attends que l’hôte revienne au salon.', 'commencee');
   check(room.players.length < LIMITS.maxPlayers,
     `La partie est complète (${LIMITS.maxPlayers} joueurs).`, 'complete');
-  const player = newPlayer(name, now);
+  const player = newPlayer(name, now, pickAvatar(room.players, avatar));
   room.players.push(player);
   addEvent(room, 'arrivee', `${player.name} a rejoint la partie`, player.id);
   return player;
+}
+
+/** Changer d'avatar, à tout moment. Un animal n'appartient qu'à un seul joueur. */
+function setAvatar(room, playerId, wanted) {
+  const player = requirePlayer(room, playerId);
+  const { animal = player.avatar.animal, color = player.avatar.color } = wanted;
+  check(isIndex(animal, ANIMALS.length) && isIndex(color, LIMITS.colors), 'Avatar inconnu.');
+  check(!room.players.some(p => p !== player && p.avatar.animal === animal),
+    'Cet animal est déjà pris.');
+  player.avatar = { animal, color };
+}
+
+/** Réaction en direct : elle ne change pas la partie, elle est seulement relayée. */
+function react(room, playerId, reaction, now) {
+  const player = requirePlayer(room, playerId);
+  check(isIndex(reaction, REACTIONS.length), 'Réaction inconnue.');
+  const recent = player.reactedAt.filter(at => now - at < LIMITS.reactionWindowMs);
+  check(recent.length < LIMITS.reactionBurst &&
+    (!recent.length || now - recent[recent.length - 1] >= LIMITS.reactionGapMs),
+    'Doucement sur les réactions !', 'perime');
+  player.reactedAt = [...recent, now];
+  return { playerId, reaction };
 }
 
 function nextHost(room) {
@@ -526,6 +577,7 @@ function view(room, playerId, now) {
     players: room.players.map(p => ({
       id: p.id,
       name: p.name,
+      avatar: p.avatar,
       online: p.online,
       memorized: p.memorized,
       ready: p.ready,
@@ -541,6 +593,7 @@ function view(room, playerId, now) {
       maxDecks: LIMITS.maxDecks,
       recitation: room.recitation,
     },
+    choices: { animals: ANIMALS, colors: LIMITS.colors, reactions: REACTIONS },
     pyramid,
     flipped: room.flipped,
     total: totalCards(room),
@@ -564,8 +617,9 @@ function view(room, playerId, now) {
 }
 
 module.exports = {
-  LIMITS, DECK, GameError,
+  LIMITS, DECK, ANIMALS, REACTIONS, GameError,
   maxFloorsFor, cleanName, randomCode,
+  setAvatar, react,
   createRoom, join, leave, kick, claimHost, canClaimHost,
   setOptions, start, memorized, arrange, flip, setReady, autoFlip, expireReveals, peek, hidePeek,
   reveal, hideReveal, advance, recite, backToLobby,

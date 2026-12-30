@@ -92,6 +92,7 @@ const $fx = document.getElementById('fx');
 
 function clearFx() { $fx.replaceChildren(); }
 
+
 /** Rayons tournants, à placer derrière des cartes. */
 function raysEl(kind) {
   const wheel = h('span', { class: 'roue' });
@@ -160,6 +161,44 @@ function flyCard(slot, scene, card, caption) {
     { opacity: 0, transform: 'none', offset: at(FLIGHT.back + 60) },
     { opacity: 0, offset: 1 },
   ], timing).finished.then(() => box.remove(), () => {});
+}
+
+/* ---------- Réactions en direct ---------- */
+
+const $reactions = document.getElementById('reactions');
+
+/** Un emoji s'élève depuis l'avatar du joueur, avec son prénom, au-dessus de tout. */
+function showReaction(playerId, reaction) {
+  const player = S.players.find(p => p.id === playerId);
+  const emoji = S.choices.reactions[reaction];
+  if (!player || !emoji || document.hidden) return;
+  while ($reactions.children.length >= 24) $reactions.firstChild.remove();
+
+  const seats = [...$app.querySelectorAll('[data-avatar]')].filter(el => el.dataset.avatar === playerId);
+  const seat = seats.map(el => el.getBoundingClientRect())
+    .find(r => r.width && r.top > 60 && r.bottom < window.innerHeight);
+  const { innerWidth: width, innerHeight: height } = window;
+  const x = Math.min(width - 44, Math.max(44, seat ? seat.left + seat.width / 2 : width / 2));
+  // Assez bas pour que l'emoji ait la place de monter sans sortir de l'écran.
+  const y = Math.max(seat ? seat.top : height * 0.7, Math.min(height * 0.6, 210));
+  const rise = Math.max(90, Math.min(y - 70, height * 0.42));
+
+  const el = h('div', { class: 'envol' }, h('span', { class: 'emoji' }, emoji), h('span', { class: 'qui' }, player.name));
+  el.style.setProperty('left', `${x}px`);
+  el.style.setProperty('top', `${y}px`);
+  $reactions.append(el);
+  const sway = (Math.random() - 0.5) * 60;
+  const frames = isCalm()
+    ? [{ opacity: 0 }, { opacity: 1, offset: 0.1 }, { opacity: 1, offset: 0.8 }, { opacity: 0 }]
+    : [
+      { transform: 'translate(0, 10px) scale(.2)', opacity: 0 },
+      { transform: 'translate(0, -26px) scale(1.35)', opacity: 1, offset: 0.12 },
+      { transform: 'translate(0, -34px) scale(1)', opacity: 1, offset: 0.24 },
+      { transform: `translate(${sway}px, ${-rise * 0.75}px) scale(1)`, opacity: 1, offset: 0.75 },
+      { transform: `translate(${sway / 2}px, ${-rise}px) scale(.9)`, opacity: 0 },
+    ];
+  el.animate(frames, { duration: isCalm() ? 1600 : 2400, easing: 'ease-out', fill: 'both' })
+    .finished.then(() => el.remove(), () => {});
 }
 
 /** Pluie d'enseignes sur tout l'écran, pour la fin de partie. */
