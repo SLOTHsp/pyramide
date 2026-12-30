@@ -58,6 +58,8 @@ Avec plusieurs paquets, une même carte peut sortir plusieurs fois, et un joueur
 ## Bon à savoir
 
 - La vibration marche sur la plupart des téléphones Android. Les iPhone ne la permettent pas : à la place, l'écran fait un bref éclair doré à chaque carte retournée.
+- Après un « bluff », l'écran compare les cartes montrées à celle de la pyramide et annonce « C'est la bonne ! » ou « Raté ! ».
+- Si le téléphone est réglé sur « réduire les animations », les cartes changent sans mouvement ni confettis.
 - Un joueur déconnecté n'est pas attendu pour le « Prêt » ; s'il revient, il doit le toucher à son tour.
 - Page fermée ou rechargée : rouvre le lien, tu retrouves ta place.
 - Changement de téléphone ou de navigateur : rejoins avec le même prénom et le même code, après quelques secondes. Toute personne ayant le code peut faire de même avec le prénom d'un joueur déconnecté ; les autres en sont informés.
@@ -73,6 +75,6 @@ Il faut Node 20 ou plus récent.
 
 - `src/game.js` : les règles
 - `server.js` : le serveur web
-- `public/` : l'écran du jeu et les cartes
+- `public/app.js` : l'écran du jeu ; `public/effets.js` : les animations ; `public/cartes/` : les cartes
 
 Police Nunito sous licence OFL (`public/fonts/LICENCE-Nunito.txt`).

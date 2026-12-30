@@ -26,6 +26,9 @@ body {
   -webkit-tap-highlight-color: transparent;
 }
 
+/* Une carte en mouvement ne doit jamais élargir la page (elle dézoomerait sur mobile). */
+#app { overflow-x: hidden; overflow-x: clip; }
+
 img { display: block; max-width: 100%; height: auto; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; pointer-events: none; }
 
 button, input { font: inherit; color: inherit; }
@@ -65,7 +68,7 @@ h3 { font-size: 1rem; font-weight: 800; }
 .accueil { gap: 22px; justify-content: center; }
 .fronton { display: flex; flex-direction: column; align-items: center; gap: 4px; }
 .fronton .rangee { display: flex; gap: 6px; }
-.fronton img { width: 52px; border-radius: 6px; }
+.fronton .carte { --l: 52px; }
 .formulaire { display: flex; flex-direction: column; gap: 14px; }
 .champ { display: flex; flex-direction: column; gap: 6px; font-weight: 800; }
 .champ input {
@@ -126,8 +129,6 @@ h3 { font-size: 1rem; font-weight: 800; }
 .carte { width: var(--l); aspect-ratio: 5 / 7; border-radius: 9% / 6.5%; position: relative; flex: none; }
 .carte img { width: 100%; height: 100%; }
 .pyramide .courante { box-shadow: 0 0 0 3px var(--or); z-index: 1; }
-.tourne { animation: tourne .5s ease-out both; }
-@keyframes tourne { from { transform: rotateY(90deg) scale(1.15); } to { transform: none; } }
 
 .annonce { position: absolute; top: 0; left: 0; width: min(28%, 108px); display: flex; flex-direction: column; gap: 4px; z-index: 2; }
 .annonce .carte { --l: min(100%, 22cqh, 84px); box-shadow: 0 0 0 3px var(--or); }
@@ -162,7 +163,13 @@ h3 { font-size: 1rem; font-weight: 800; }
 
 /* Petits écrans : la place va à la pyramide */
 @media (max-height: 700px) {
-  .fronton img { width: 40px; }
+  .feuille:has(.serre) { max-height: 97vh; max-height: 97dvh; padding: 10px 16px; gap: 8px; }
+  .feuille:has(.serre) > .consigne { display: none; }
+  .feuille .montre.serre .emplacement { --l: 44px; }
+  .feuille .montre.serre { gap: 4px; padding-bottom: 6px; }
+  .feuille .montre.serre .bouton { min-height: 34px; margin: 0; }
+  .feuille .montre.serre .estrade { padding: 8px 0 4px; }
+  .fronton .carte { --l: 40px; }
   .accueil { gap: 14px; }
   .table > .barre { padding-block: max(4px, env(safe-area-inset-top)) 0; }
   .table .barre .bouton { min-height: 36px; }
@@ -231,6 +238,121 @@ h3 { font-size: 1rem; font-weight: 800; }
 .toast { background: var(--blanc); color: var(--nuit); border-radius: 14px; padding: 10px 14px; font-weight: 800; box-shadow: 0 6px 18px rgba(0, 0, 0, .4); }
 .toast.alerte { background: var(--or); font-size: 1.05rem; font-weight: 900; }
 .toast.probleme { background: var(--rouge); color: var(--blanc); }
+
+/* ---------- Effets ---------- */
+#fx { position: fixed; inset: 0; z-index: 12; overflow: hidden; pointer-events: none; }
+
+/* Retournement : la nouvelle face est à l'endroit, l'ancienne au dos */
+.pivot { position: absolute; inset: 0; transform-style: preserve-3d; animation: pivote .52s cubic-bezier(.35, 1.25, .5, 1) both; }
+.pivot.fixe { animation: none; }
+.pivot img { position: absolute; inset: 0; -webkit-backface-visibility: hidden; backface-visibility: hidden; }
+.pivot .verso { transform: rotateY(180deg); }
+.retourne { box-shadow: none !important; }
+@keyframes pivote {
+  from { transform: perspective(600px) rotateY(-180deg); }
+  50% { transform: perspective(600px) rotateY(-80deg) scale(1.12); }
+  to { transform: perspective(600px) rotateY(0deg); }
+}
+
+/* Distribution, main */
+.donne { animation: donne .46s cubic-bezier(.2, .8, .3, 1) both; }
+@keyframes donne { from { opacity: 0; transform: translate(12vw, -46vh) rotate(38deg) scale(1.3); } 35% { opacity: 1; } to { opacity: 1; transform: none; } }
+.leve { animation: leve .2s cubic-bezier(.3, 1.8, .5, 1) both; }
+@keyframes leve { from { transform: none; } to { transform: translateY(-6px); } }
+.baisse { animation: baisse .2s ease-out both; }
+@keyframes baisse { from { transform: translateY(-6px); } to { transform: none; } }
+.glisse-dessus, .glisse-dessous { --saut: -26px; animation: glisse .38s ease-in-out both; z-index: 2; }
+.glisse-dessous { --saut: 14px; z-index: 1; }
+@keyframes glisse {
+  from { transform: translateX(calc(var(--dx) * (var(--l) + 10px))); }
+  50% { transform: translate(calc(var(--dx) * (var(--l) + 10px) / 2), var(--saut)); }
+  to { transform: none; }
+}
+
+/* Carte qui quitte la pyramide pour se montrer en grand */
+.pyramide .vide { box-shadow: none; outline: 2px dashed var(--or); outline-offset: -2px; }
+.pyramide .vide img { visibility: hidden; }
+.vol { position: absolute; }
+.volante { display: block; }
+.legende {
+  position: absolute; top: calc(100% + 10px); left: 50%; translate: -50% 0; width: max-content; max-width: 94vw;
+  padding: 4px 14px; border-radius: 12px; background: var(--nuit); font-size: 1.25rem; font-weight: 900; text-align: center;
+}
+.scene { isolation: isolate; }
+.scene::before {
+  content: ""; position: absolute; inset: -60px -10px -30px; z-index: -1; pointer-events: none;
+  opacity: calc(var(--chaleur, 0) * .75); transition: opacity 1s;
+  background: radial-gradient(ellipse at 50% 45%, rgba(229, 22, 31, .75), rgba(229, 22, 31, 0) 72%);
+}
+
+/* Rayons derrière les cartes */
+.rayons {
+  position: absolute; inset: 0; overflow: hidden; pointer-events: none; color: var(--trait);
+  /* Le fondu suit la forme de la scène : les rayons ne sont jamais coupés net. */
+  -webkit-mask-image: radial-gradient(closest-side, #000 25%, transparent);
+  mask-image: radial-gradient(closest-side, #000 25%, transparent);
+}
+.roue {
+  position: absolute; left: 50%; top: 50%; width: 520px; height: 520px; margin: -260px 0 0 -260px;
+  animation: roue 18s linear infinite;
+  background: repeating-conic-gradient(currentColor 0 11deg, transparent 11deg 24deg);
+}
+@keyframes roue { to { transform: rotate(1turn); } }
+.rayons.or, .rayons.bonne { color: var(--or); }
+.rayons.ratee { color: var(--rouge); }
+.rayons.mitigee { color: var(--lavande); }
+.vol .rayons { inset: auto; left: 50%; top: 50%; width: 420px; height: 420px; margin: -210px 0 0 -210px; }
+
+/* Cartes montrées */
+.estrade { position: relative; align-self: stretch; margin: 0 -16px; overflow: hidden; padding: 26px 0 14px; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.estrade .numero { margin-top: 5px; text-shadow: 0 1px 4px var(--nuit), 0 0 2px var(--nuit); }
+.estrade .cartes-main, .estrade .verdict { position: relative; z-index: 1; }
+.estrade .juste { box-shadow: 0 0 0 4px var(--or), 0 0 26px 4px rgba(255, 196, 61, .7); }
+.estrade .fausse { box-shadow: 0 0 0 4px var(--rouge); }
+.verdict { font-size: 1.5rem; font-weight: 900; line-height: 1.15; text-shadow: 0 2px 8px var(--nuit); }
+.bonne .verdict { color: var(--or); }
+.montre.serre .estrade { padding: 14px 0 4px; gap: 4px; }
+.montre.serre .verdict { font-size: 1.15rem; }
+.tremble { animation: tremble .42s linear both; }
+@keyframes tremble {
+  0%, 100% { transform: none; }
+  15%, 45%, 75% { transform: translateX(-3px) rotate(-2deg); }
+  30%, 60%, 90% { transform: translateX(3px) rotate(2deg); }
+}
+.triomphe { animation: triomphe .6s cubic-bezier(.3, 1.6, .5, 1) both; }
+@keyframes triomphe { from { box-shadow: 0 0 0 0 rgba(255, 196, 61, 0); } 40% { transform: scale(1.14) translateY(-5px); } }
+.secoue { animation: secoue .6s ease-out both; }
+@keyframes secoue {
+  from { box-shadow: 0 0 0 0 rgba(229, 22, 31, 0); }
+  15%, 55% { transform: translateX(-9px) rotate(-3deg); }
+  35%, 75% { transform: translateX(9px) rotate(3deg); }
+}
+.tamponne { animation: tamponne .42s cubic-bezier(.3, 1.5, .5, 1) both; }
+@keyframes tamponne { from { opacity: 0; transform: scale(2.4) rotate(-9deg); } }
+.eclat { position: absolute; left: 50%; top: 50%; width: 18px; margin: -9px; opacity: 0; }
+.jaillit { animation: jaillit 1.2s cubic-bezier(.1, .7, .3, 1) both; }
+@keyframes jaillit {
+  from { opacity: 0; transform: none; }
+  10% { opacity: 1; }
+  60% { opacity: 1; }
+  to { opacity: 0; transform: translate(var(--x), var(--y)) rotate(var(--r)) scale(1.2); }
+}
+.pluie { position: absolute; top: 0; }
+.teinte-0 { fill: var(--or); }
+.teinte-1 { fill: var(--rouge); }
+.teinte-2 { fill: var(--blanc); }
+
+/* Écrans et messages */
+.apparait { animation: apparait .25s ease-out both; }
+@keyframes apparait { from { opacity: 0; } }
+.monte { animation: monte .28s cubic-bezier(.2, .9, .3, 1) both; }
+@keyframes monte { from { transform: translateY(60%); } }
+.arrive { animation: arrive .42s cubic-bezier(.3, 1.4, .5, 1) both; }
+@keyframes arrive { from { opacity: 0; transform: translateX(-40px); } }
+.rebondit { animation: rebondit .32s ease-out both; }
+@keyframes rebondit { 40% { transform: scale(1.05); } }
+.toast { animation: toast .3s cubic-bezier(.3, 1.4, .5, 1) both; }
+@keyframes toast { from { opacity: 0; transform: translateY(-24px); } }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }

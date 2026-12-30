@@ -28,7 +28,7 @@ const urlCode = (new URLSearchParams(location.search).get('partie') || '')
 
 let session = load(STORE);        // { code, token }
 let S = null;                     // dernier état reçu du serveur
-const home = { name: load(NAME_STORE) || '', code: urlCode, error: '' };
+const home = { name: load(NAME_STORE) || '', code: urlCode, error: '', at: Date.now() };
 
 const ui = {
   busy: false,
@@ -43,7 +43,16 @@ const ui = {
   flipAt: 0,
   holdUntil: new Map(),
   revealEnd: new Map(),           // id d'une révélation -> heure à laquelle elle se recache
-  flipShownAt: 0,
+  // Heures des événements à animer (0 : rien à animer)
+  flightAt: 0,                    // dernière carte retournée
+  launch: false,                  // vol à lancer au prochain dessin
+  dealtAt: 0,
+  endAt: 0,
+  readyAt: 0,
+  picked: null,                   // { slot, at } : dernière carte touchée
+  swapped: null,                  // { a, b, at }
+  joined: new Map(),              // joueur -> heure d'arrivée
+  sheetShown: { label: null, at: 0 },
 };
 
 const net = { source: null, lastMessage: 0, downSince: 0, retry: null };
@@ -233,6 +242,11 @@ function leaveRoom(message = '') {
   Object.assign(ui, { sheet: null, dialog: null, memoShown: false, swap: null, lastEvent: null, peekUntil: 0 });
   ui.selected.clear();
   ui.dismissed.clear();
+  forgetFaces();
+  shows.clear();
+  clearFx();
+  Object.assign(ui, { flightAt: 0, launch: false });
+  home.at = Date.now();
   net.downSince = 0;
   home.error = message;
   home.code = '';
@@ -312,15 +326,24 @@ function applyState(state) {
   if (before && before.flipped !== state.flipped) {
     ui.selected.clear();
     if (state.flipped > before.flipped) {
-      ui.flipShownAt = now;
+      const animate = !isCalm() && !document.hidden;
+      ui.flightAt = animate ? now : 0;
+      ui.launch = animate;
       buzz([180, 70, 180]);
       flash();
     }
   }
+  noteEvents(before, state, now);
   const known = new Set(before ? before.reveals.map(r => r.id) : []);
   const fresh = state.reveals.filter(r => !known.has(r.id));
   if (fresh.length) ui.sheet = null;
   if (before && fresh.some(r => r.playerId !== state.you.id)) buzz(70);
+  if (before && before.flipped !== state.flipped) planShows([], now);
+  for (const r of planShows(state.reveals, now)) {
+    const { kind } = judge(r, state.current);
+    const wait = shows.get(r.playerId).verdictAt - now;
+    if (before && wait > 0) setTimeout(() => buzz(kind === 'bonne' ? [50, 50, 50, 50, 140] : 260), wait);
+  }
   // Les annonces d'arrivée ne doivent pas masquer la table.
   if (before && before.phase !== state.phase) {
     $toasts.querySelectorAll('.toast:not(.alerte):not(.probleme)').forEach(el => el.remove());
@@ -345,6 +368,30 @@ function applyState(state) {
       });
   }
   ui.lastEvent = newest;
+}
+
+/** Retient l'heure de ce qui vient de se passer, pour l'animer. */
+function noteEvents(before, state, now) {
+  if (!before || before.round !== state.round) {
+    forgetFaces();
+    Object.assign(ui, { picked: null, swapped: null, endAt: 0 });
+    ui.dealtAt = before && state.phase === 'memo' ? now : 0;
+  }
+  if (!before) return;
+  if (before.phase !== state.phase) {
+    ui.endAt = state.phase === 'fin' ? now : 0;
+    if (state.phase === 'fin') suitRain();
+    else if (state.phase !== 'jeu') clearFx();
+  }
+  for (const p of state.players) {
+    if (!before.players.some(q => q.id === p.id)) ui.joined.set(p.id, now);
+  }
+  const readyCount = s => s.players.filter(p => p.ready).length;
+  if (readyCount(state) > readyCount(before)) ui.readyAt = now;
+  if (before.round === state.round && before.you.hand && state.you.hand) {
+    const moved = [0, 1, 2, 3].filter(i => before.you.hand[i] !== state.you.hand[i]);
+    if (moved.length === 2) ui.swapped = { a: moved[0], b: moved[1], at: now };
+  }
 }
 
 /* ---------- Actions de l'interface ---------- */
@@ -375,6 +422,7 @@ async function share() {
 
 function toggleCard(slot) {
   if (!ui.selected.delete(slot)) ui.selected.add(slot);
+  ui.picked = { slot, at: Date.now() };
   render();
 }
 
@@ -384,6 +432,7 @@ function swapCard(slot) {
   const first = ui.swap;
   if (first === null || first === slot) {
     ui.swap = first === null ? slot : null;
+    ui.picked = { slot, at: Date.now() };
     return render();
   }
   const order = S.you.hand.slice();
@@ -494,10 +543,17 @@ function homeScreen() {
     if (!home.name.trim()) { home.error = 'Écris ton prénom.'; return render(); }
     enter('api/creer', { name: home.name });
   };
-  const back = () => h('img', { src: BACK, alt: '', width: 750, height: 1050 });
+  // La pyramide se pose carte par carte, puis le sommet se retourne.
+  let dealt = 0;
+  const front = [3, 2, 1].map(n => h('div', { class: 'rangee' }, Array.from({ length: n }, () => {
+    const card = n === 1
+      ? flipCard('accueil', 'coeurs/01_A_coeur', { first: home.at + 1050 })
+      : cardEl(null);
+    return play(card, 'donne', home.at + dealt++ * 90, 460);
+  }))).reverse();
   return h('main', { class: 'page accueil' },
     h('div', { class: 'fronton', 'aria-hidden': 'true' },
-      [1, 2, 3].map(n => h('div', { class: 'rangee' }, Array.from({ length: n }, back)))),
+      front),
     h('h1', { class: 'centre' }, 'La Pyramide'),
     home.error && h('p', { class: 'erreur', role: 'alert' }, home.error),
     h('form', { class: 'formulaire', onsubmit: submit, novalidate: true },
@@ -530,14 +586,15 @@ function topBar() {
 
 function playerList() {
   return h('ul', { class: 'liste' }, S.players.map(p =>
-    h('li', { class: p.online ? '' : 'absent' },
+    play(h('li', { class: p.online ? '' : 'absent' },
       h('span', { class: 'nom' }, p.name, p.id === S.you.id ? ' (toi)' : ''),
       !p.online && h('span', { class: 'etiquette' }, 'déconnecté'),
       S.reveals.some(r => r.playerId === p.id) && h('span', { class: 'etiquette' }, 'montre ses cartes'),
       S.phase === 'jeu' && p.online && p.ready && h('span', { class: 'etiquette' }, 'prêt'),
       p.id === S.hostId && h('span', { class: 'etiquette' }, 'hôte'),
       isHost() && p.id !== S.you.id &&
-        button('Retirer', () => askKick(p), { kind: 'petit', k: `retirer-${p.id}` }))));
+        button('Retirer', () => askKick(p), { kind: 'petit', k: `retirer-${p.id}` })),
+    'arrive', ui.joined.get(p.id), 420)));
 }
 
 function lobbyScreen() {
@@ -584,19 +641,22 @@ function lobbyScreen() {
         : h('p', { class: 'consigne' }, `${host.name} lancera la partie.`)));
 }
 
+const DEAL_STEP_MS = 26;
+const isFlying = () => Date.now() - ui.flightAt < FLIGHT.end;
+
 function pyramidEl() {
   const floors = S.pyramid.length;
-  const elapsed = Date.now() - ui.flipShownAt;
+  const flying = isFlying();
+  let dealt = 0;
   const el = h('div', { class: 'pyramide', role: 'img', 'aria-label': `Pyramide de ${floors} étages, ${S.flipped} cartes retournées sur ${S.total}` });
   el.style.setProperty('--n', floors);
-  for (let row = floors - 1; row >= 0; row--) {
-    el.append(h('div', { class: 'rangee' }, S.pyramid[row].map((card, col) => {
+  // De bas en haut, dans l'ordre où les cartes sont posées puis retournées.
+  for (let row = 0; row < floors; row++) {
+    el.prepend(h('div', { class: 'rangee' }, S.pyramid[row].map((card, col) => {
       const current = S.current && S.current.row === row && S.current.col === col;
-      const fresh = current && elapsed < 500;
-      const item = cardEl(card, `${current ? 'courante' : ''} ${fresh ? 'tourne' : ''}`);
-      // L'animation reprend où elle en était si l'écran est redessiné.
-      if (fresh) item.style.setProperty('animation-delay', `-${elapsed}ms`);
-      return item;
+      const item = cardEl(card, `${current ? 'courante' : ''} ${current && flying ? 'vide' : ''}`);
+      item.dataset.pos = `${row}-${col}`;
+      return play(item, 'donne', ui.dealtAt && ui.dealtAt + dealt++ * DEAL_STEP_MS, 460);
     })));
   }
   return el;
@@ -612,7 +672,22 @@ function handSlot(slot, card, { selectable, swappable }) {
     'aria-pressed': active ? String(chosen) : undefined,
     'data-k': `main-${slot}`,
     onclick: () => (swappable ? swapCard(slot) : toggleCard(slot)),
-  }, cardEl(card), h('span', { class: 'numero' }, String(slot + 1)));
+  }, animateHandCard(flipCard(`main:${slot}`, card, { delay: slot * 70 }), slot, chosen),
+  h('span', { class: 'numero' }, String(slot + 1)));
+}
+
+/** Une seule animation à la fois : échange, carte touchée, ou distribution. */
+function animateHandCard(el, slot, chosen) {
+  const { swapped, picked } = ui;
+  if (swapped && (slot === swapped.a || slot === swapped.b) && Date.now() - swapped.at < 380) {
+    const from = slot === swapped.a ? swapped.b : swapped.a;
+    el.style.setProperty('--dx', String(from - slot));
+    return play(el, slot === swapped.a ? 'glisse-dessus' : 'glisse-dessous', swapped.at, 380);
+  }
+  if (picked && picked.slot === slot && Date.now() - picked.at < 200) {
+    return play(el, chosen ? 'leve' : 'baisse', picked.at, 200);
+  }
+  return play(el, 'donne', ui.dealtAt && ui.dealtAt + S.total * DEAL_STEP_MS + slot * 110, 460);
 }
 
 function handPanel() {
@@ -668,6 +743,7 @@ function handPanel() {
           () => act('pret', { expected: S.flipped, value: !S.you.ready }),
           { kind: S.you.ready ? '' : 'principal', k: 'pret' });
         readyButton.setAttribute('aria-pressed', String(S.you.ready));
+        play(readyButton, 'rebondit', ui.readyAt, 320);
       }
     }
   }
@@ -701,12 +777,15 @@ function handPanel() {
 function tableScreen() {
   const current = S.current;
   const hidden = S.reveals.length > 0 && S.reveals.every(r => ui.dismissed.has(r.id));
-  return h('main', { class: 'table' },
-    topBar(),
-    h('div', { class: 'scene' },
+  const scene = h('div', { class: 'scene' });
+  // La table chauffe à mesure que l'on monte dans la pyramide.
+  scene.style.setProperty('--chaleur', String(current ? current.row / (S.pyramid.length - 1) : 0));
+  const flipAt = ui.flightAt && ui.flightAt + FLIGHT.lift;
+  scene.append(...[
       h('div', { class: 'annonce', 'aria-live': 'polite' },
         current
-          ? [cardEl(current.card), h('strong', null, cardName(current.card))]
+          ? [flipCard(`annonce:${S.flipped}`, current.card, { first: flipAt }),
+            play(h('strong', null, cardName(current.card)), 'apparait', flipAt && flipAt + 380, 250)]
           : h('strong', null, 'Mémorisez vos cartes')),
       h('div', { class: 'repere' },
         h('strong', null, current ? `Étage ${current.row + 1}` : `${S.pyramid.length} étages`),
@@ -714,13 +793,13 @@ function tableScreen() {
       hidden && h('div', { class: 'rappel' },
         button(`Montré par ${S.reveals.map(r => (r.playerId === S.you.id ? 'toi' : r.name)).join(', ')}`,
           () => { ui.dismissed.clear(); render(); }, { kind: 'petit principal', k: 'rappel' })),
-      pyramidEl()),
-    handPanel());
+      pyramidEl()].filter(Boolean));
+  return h('main', { class: 'table' }, topBar(), scene, handPanel());
 }
 
 function handsList(interactive) {
   const ordered = [me(), ...S.players.filter(p => p.id !== S.you.id)];
-  return ordered.map(p => {
+  return ordered.map((p, rank) => {
     const mine = interactive && p.id === S.you.id;
     const chosen = mine ? selectedSlots().find(s => !p.cards[s]) : undefined;
     return h('section', { class: 'joueur-main' },
@@ -731,8 +810,16 @@ function handsList(interactive) {
           class: `emplacement ${chosen === slot ? 'choisie' : ''}`,
           disabled: !mine || Boolean(card),
           'data-k': `recite-${p.id}-${slot}`,
-          onclick: () => { ui.selected.clear(); ui.selected.add(slot); render(); },
-        }, cardEl(card), h('span', { class: 'numero' }, String(slot + 1))))),
+          onclick: () => {
+            ui.selected.clear();
+            ui.selected.add(slot);
+            ui.picked = { slot, at: Date.now() };
+            render();
+          },
+        }, flipCard(`recite:${p.id}:${slot}`, card, {
+          delay: ui.endAt ? (rank * 4 + slot) * 60 : 0,
+          first: ui.endAt && ui.endAt + (rank * 4 + slot) * 60,
+        }), h('span', { class: 'numero' }, String(slot + 1))))),
       mine && p.cards.some(c => !c) && button(
         chosen === undefined ? 'Touche une carte à retourner' : `Retourner la carte ${chosen + 1}`,
         async () => { if (await act('reciter', { slot: chosen })) { ui.selected.clear(); render(); } },
@@ -767,8 +854,11 @@ function endScreen() {
 /* ---------- Fenêtres superposées ---------- */
 
 function sheet(label, ...content) {
-  return h('div', { class: 'voile' },
-    h('div', { class: 'feuille', role: 'dialog', 'aria-modal': 'true', 'aria-label': label, 'data-scroll': label }, content));
+  if (ui.sheetShown.label !== label) ui.sheetShown = { label, at: Date.now() };
+  const { at } = ui.sheetShown;
+  return play(h('div', { class: 'voile' },
+    play(h('div', { class: 'feuille', role: 'dialog', 'aria-modal': 'true', 'aria-label': label, 'data-scroll': label }, content),
+      'monte', at, 280)), 'apparait', at, 200);
 }
 
 function revealSheet() {
@@ -789,15 +879,14 @@ function revealSheet() {
       fill.style.setProperty('animation-duration', `${left}ms`);
       return h('section', { class: `montre ${several ? 'serre' : ''}` },
         h('h2', null, mine ? 'Tu montres' : `${r.name} montre`),
-        h('div', { class: 'cartes-main' }, r.cards.map(c =>
-          h('div', { class: 'emplacement' }, cardEl(c.card), h('span', { class: 'numero' }, `carte ${c.slot + 1}`)))),
+        stageEl(r, S.current),
         h('div', { class: 'minuteur', 'aria-hidden': 'true' }, fill),
         (mine || isHost()) && button(
           waiting ? `${label} (${secondsLeft(until)} s)` : label,
           () => act('recacher', { target: r.playerId }),
           { kind: 'petit', disabled: waiting, k: `recacher-${r.playerId}`, countdown: waiting ? { id: r.id, text: label } : undefined }));
     }),
-    h('p', { class: 'consigne' }, 'Retiens bien : ces cartes restent à leur place dans la main.'),
+    h('p', { class: 'consigne' }, 'Retiens-les : elles gardent leur place.'),
     button('Fermer', () => { S.reveals.forEach(r => ui.dismissed.add(r.id)); render(); },
       { kind: 'principal', k: 'fermer-montre' }));
 }
@@ -869,6 +958,7 @@ function timeKey() {
     ui.flipAt <= now,
     [...ui.holdUntil.values()].map(t => t <= now).join(),
     Boolean(net.downSince && now - net.downSince > 2500),
+    isFlying(),
   ].join('|');
 }
 
@@ -884,6 +974,7 @@ function screen() {
     recitation: recitationScreen, fin: endScreen,
   }[S.phase]();
   const overlay = dialogSheet() || menuSheet() || revealSheet();
+  if (!overlay) ui.sheetShown = { label: null, at: 0 };
   return [view, banner(), overlay];
 }
 
@@ -893,6 +984,13 @@ function render() {
   drawnTimeKey = timeKey();
   $app.replaceChildren(...screen().filter(Boolean));
   for (const el of $app.querySelectorAll('[data-scroll]')) el.scrollTop = scrolls.get(el.dataset.scroll) || 0;
+  if (ui.launch && S && S.current) {
+    ui.launch = false;
+    const { row, col, card } = S.current;
+    flyCard($app.querySelector(`[data-pos="${row}-${col}"]`), $app.querySelector('.scene'), card,
+      col === 0 ? `Étage ${row + 1} : ${cardName(card)}` : cardName(card));
+    setTimeout(render, FLIGHT.end + 10);
+  }
   if (focus) {
     const target = $app.querySelector(`[data-k="${CSS.escape(focus)}"]`);
     if (target) {
