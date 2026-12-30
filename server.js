@@ -67,10 +67,26 @@ function createServer(options = {}) {
     }
   }
 
+  const scheduled = new WeakMap();   // partie -> numéros de cartes montrées déjà surveillés
+
+  /** Prévient tout le monde au moment où des cartes montrées doivent se recacher. */
+  function watchReveals(room, now) {
+    let seen = scheduled.get(room);
+    if (!seen) scheduled.set(room, (seen = new Set()));
+    for (const r of room.reveals) {
+      if (seen.has(r.id)) continue;
+      seen.add(r.id);
+      later(Math.max(0, r.at + LIMITS.revealMs - now) + 100, () => {
+        if (rooms.get(room.code) === room && game.expireReveals(room, clock())) broadcast(room);
+      });
+    }
+  }
+
   function broadcast(room) {
     room.version++;
     room.touchedAt = clock();
     const now = clock();
+    watchReveals(room, now);
     for (const player of room.players) {
       const set = streams.get(player.id);
       if (!set) continue;
@@ -139,9 +155,10 @@ function createServer(options = {}) {
   }
 
   const ACTIONS = {
-    options: (r, p, b) => game.setOptions(r, p, { floors: b.floors, recitation: b.recitation }),
+    options: (r, p, b) => game.setOptions(r, p, { floors: b.floors, decks: b.decks, recitation: b.recitation }),
     lancer: (r, p) => game.start(r, p),
     memorise: (r, p) => game.memorized(r, p),
+    pret: (r, p, b, now) => game.setReady(r, p, b.expected, b.value, now),
     ranger: (r, p, b) => game.arrange(r, p, b.order),
     retourner: (r, p, b, now) => game.flip(r, p, b.expected, now),
     regarder: (r, p, b, now) => game.peek(r, p, b.slots, now),
@@ -172,7 +189,9 @@ function createServer(options = {}) {
     const { room, player } = authenticate(body.code, body.token);
     if (!Object.hasOwn(ACTIONS, body.type)) throw new GameError('Action inconnue.');
     const result = ACTIONS[body.type](room, player.id, body, clock());
-    if (result !== 'sans-changement') broadcast(room);
+    // Dernier joueur prêt, ou joueur parti : la carte suivante peut se retourner.
+    const flipped = game.autoFlip(room, clock());
+    if (result !== 'sans-changement' || flipped) broadcast(room);
     const stillThere = game.findPlayer(room, player.id);
     return { state: stillThere ? game.view(room, player.id, clock()) : null };
   }
@@ -211,6 +230,7 @@ function createServer(options = {}) {
       if (rooms.get(room.code) !== room || !game.findPlayer(room, player.id)) return;
       player.online = false;
       player.offlineSince = clock();
+      game.autoFlip(room, clock());
       broadcast(room);
       if (room.hostId === player.id) {
         later(LIMITS.claimHostAfterMs + 100, () => {

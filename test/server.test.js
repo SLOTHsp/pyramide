@@ -188,3 +188,40 @@ test('les parties abandonnées sont effacées', async t => {
   s.server.sweep();
   assert.equal(s.server.rooms.size, 0);
 });
+
+test('prêt par le réseau : la carte se retourne dès que le dernier est prêt', async t => {
+  const s = await boot();
+  t.after(s.close);
+  const host = (await s.post('/api/creer', { name: 'Ana' })).data;
+  const bob = (await s.post('/api/rejoindre', { code: host.code, name: 'Bob' })).data;
+  const a = listen(s.base, host);
+  const b = listen(s.base, bob);
+  await until(() => a.state?.players.every(p => p.online) && b.state, 'en ligne');
+  const act = (who, type, extra) => s.post('/api/action', { ...who, type, ...extra });
+
+  await act(host, 'options', { floors: 2 });
+  await act(host, 'lancer');
+  await act(host, 'retourner', { expected: 0 });
+  await until(() => b.state.flipped === 1, 'première carte');
+
+  assert.equal((await act(bob, 'pret', { expected: 1, value: true })).status, 400);   // trop tôt : « Regarde d'abord »
+  s.skip(2000);
+  assert.equal((await act(bob, 'pret', { expected: 1, value: true })).status, 200);
+  await until(() => a.state.players[1].ready, 'prêt de Bob visible');
+  assert.equal(a.state.flipped, 1);
+  assert.equal((await act(host, 'pret', { expected: 1, value: true })).status, 200);
+  await until(() => a.state.flipped === 2 && b.state.flipped === 2, 'retournement automatique');
+  assert.ok(a.state.players.every(p => !p.ready) && !b.state.you.ready);
+
+  // Un « prêt » arrivé en retard ne compte pas pour la carte d'après.
+  const late = await act(bob, 'pret', { expected: 1, value: true });
+  assert.equal(late.data.code, 'perime');
+
+  // Le dernier joueur non prêt se déconnecte : la carte se retourne.
+  s.skip(2000);
+  await act(host, 'pret', { expected: 2, value: true });
+  assert.equal(a.state.flipped, 2);
+  b.request.destroy();
+  await until(() => a.state.flipped === 3, 'retournement à la déconnexion');
+  assert.equal((await act(host, 'pret', { expected: 3, value: true })).status, 400);   // plus de carte à retourner
+});

@@ -11,10 +11,12 @@ const LIMITS = Object.freeze({
   minFloors: 2,
   maxFloors: 8,
   defaultFloors: 5,
+  maxDecks: 4,             // paquets de 52 cartes mélangés ensemble
   handSize: 4,
   nameLength: 16,
   peekMs: 10_000,          // durée d'affichage d'une carte regardée
   revealHoldMs: 4_000,     // une carte montrée reste visible au moins ce temps
+  revealMs: 10_000,        // puis elle se recache toute seule (pour tout le monde en même temps)
   flipGapMs: 1_000,        // évite de retourner deux cartes d'un double appui
   reclaimAfterMs: 5_000,   // reprise d'un joueur déconnecté depuis un autre appareil
   claimHostAfterMs: 20_000,
@@ -69,9 +71,9 @@ function shuffle(cards) {
 
 const pyramidSize = floors => (floors * (floors + 1)) / 2;
 
-/** Plus grande pyramide possible avec 52 cartes une fois les mains distribuées. */
-function maxFloorsFor(playerCount) {
-  const available = DECK.length - LIMITS.handSize * playerCount;
+/** Plus grande pyramide possible une fois les mains distribuées. */
+function maxFloorsFor(playerCount, decks) {
+  const available = DECK.length * decks - LIMITS.handSize * playerCount;
   let floors = LIMITS.maxFloors;
   while (floors > LIMITS.minFloors && pyramidSize(floors) > available) floors--;
   return floors;
@@ -107,6 +109,7 @@ function newPlayer(name, now) {
     offlineSince: now,
     hand: [],
     memorized: false,
+    ready: false,        // prêt pour la carte suivante
     peek: null,          // { slots, until }
     shown: new Set(),    // emplacements retournés pendant la récitation
   };
@@ -125,6 +128,7 @@ function createRoom(code, rawName, now) {
     hostId: host.id,
     players: [host],
     floors: LIMITS.defaultFloors,
+    decks: 1,
     recitation: true,
     pyramid: [],         // pyramid[0] = étage 1 (le bas)
     flipped: 0,
@@ -223,22 +227,24 @@ function claimHost(room, playerId, now) {
   addEvent(room, 'hote', `${player.name} devient l’hôte`, player.id);
 }
 
-function setOptions(room, hostId, { floors, recitation }) {
+function setOptions(room, hostId, { floors = room.floors, decks = room.decks, recitation = room.recitation }) {
   requireHost(room, hostId);
   requirePhase(room, 'salon');
-  if (floors !== undefined) {
-    const max = maxFloorsFor(room.players.length);
+  // Tout est vérifié avant d'être appliqué : un réglage refusé ne change rien.
+  check(Number.isInteger(decks) && decks >= 1 && decks <= LIMITS.maxDecks,
+    `Choisis entre 1 et ${LIMITS.maxDecks} paquets.`);
+  if (floors !== room.floors) {
+    const max = maxFloorsFor(room.players.length, decks);
     check(Number.isInteger(floors) && floors >= LIMITS.minFloors && floors <= max,
       `Choisis entre ${LIMITS.minFloors} et ${max} étages.`);
-    room.floors = floors;
   }
-  if (recitation !== undefined) {
-    check(typeof recitation === 'boolean', 'Réglage invalide.');
-    room.recitation = recitation;
-  }
+  check(typeof recitation === 'boolean', 'Réglage invalide.');
+  Object.assign(room, { floors, decks, recitation });
 }
 
-const effectiveFloors = room => Math.min(room.floors, maxFloorsFor(room.players.length));
+/** Le choix de l'hôte, ramené à ce que permettent les joueurs et les paquets présents. */
+const effectiveFloors = room =>
+  Math.min(room.floors, maxFloorsFor(room.players.length, room.decks));
 
 function resetRound(room) {
   room.pyramid = [];
@@ -248,6 +254,7 @@ function resetRound(room) {
   for (const p of room.players) {
     p.hand = [];
     p.memorized = false;
+    p.ready = false;
     p.peek = null;
     p.shown = new Set();
   }
@@ -261,12 +268,14 @@ function start(room, hostId) {
   const floors = effectiveFloors(room);
   resetRound(room);
   room.floors = floors;
-  const deck = shuffle(DECK);
+  const deck = shuffle(Array.from({ length: room.decks }, () => DECK).flat());
   for (const p of room.players) p.hand = sortCards(deck.splice(0, LIMITS.handSize));
   for (let width = floors; width >= 1; width--) room.pyramid.push(deck.splice(0, width));
   room.phase = 'memo';
   room.round++;
-  addEvent(room, 'phase', 'Les cartes sont distribuées');
+  addEvent(room, 'phase', room.decks > 1
+    ? `Les cartes sont distribuées (${room.decks} paquets mélangés)`
+    : 'Les cartes sont distribuées');
 }
 
 function memorized(room, playerId) {
@@ -285,8 +294,11 @@ function arrange(room, playerId, order) {
   const player = requirePlayer(room, playerId);
   check(room.phase === 'memo' && !player.memorized,
     'Trop tard pour ranger tes cartes : la mémorisation est terminée.');
-  check(Array.isArray(order) && order.length === player.hand.length &&
-    new Set(order).size === order.length && order.every(card => player.hand.includes(card)),
+  // Avec plusieurs paquets, une main peut contenir deux fois la même carte :
+  // on compare donc les deux listes triées, doublons compris.
+  const owned = player.hand.slice().sort();
+  check(Array.isArray(order) && order.length === owned.length &&
+    order.slice().sort().every((card, i) => card === owned[i]),
     'Rangement impossible.');
   player.hand = order.slice();
 }
@@ -312,6 +324,17 @@ function flipWaitMs(room, now) {
   return Math.max(0, revealHoldLeft(room, now), room.lastFlipAt + LIMITS.flipGapMs - now);
 }
 
+function turnOver(room, now) {
+  if (room.phase === 'memo') {
+    room.phase = 'jeu';
+    for (const p of room.players) p.memorized = true;
+  }
+  room.flipped++;
+  room.lastFlipAt = now;
+  room.reveals = [];
+  for (const p of room.players) p.ready = false;
+}
+
 /**
  * `expected` est le nombre de cartes déjà retournées vu par l'hôte :
  * une demande en double ou en retard est ainsi refusée.
@@ -322,13 +345,38 @@ function flip(room, hostId, expected, now) {
   check(expected === room.flipped, 'Cette carte est déjà retournée.', 'perime');
   check(room.flipped < totalCards(room), 'Toute la pyramide est retournée.');
   check(flipWaitMs(room, now) === 0, 'Attends une seconde avant de continuer.', 'attendre');
-  if (room.phase === 'memo') {
-    room.phase = 'jeu';
-    for (const p of room.players) p.memorized = true;
-  }
-  room.flipped++;
-  room.lastFlipAt = now;
-  room.reveals = [];
+  turnOver(room, now);
+}
+
+/** Joueurs dont il faut attendre l'avis : ceux qui sont connectés. */
+const waitedFor = room => room.players.filter(p => p.online);
+
+/**
+ * « Prêt » pour la carte suivante. `expected` est le nombre de cartes retournées
+ * vu par le joueur : un appui arrivé après le retournement ne compte pas pour
+ * la carte d'après. On peut annuler en renvoyant value = false.
+ */
+function setReady(room, playerId, expected, value, now) {
+  const player = requirePlayer(room, playerId);
+  requirePhase(room, 'jeu');
+  check(typeof value === 'boolean', 'Réglage invalide.');
+  check(expected === room.flipped, 'La carte a changé.', 'perime');
+  check(room.flipped < totalCards(room), 'C’était la dernière carte.', 'perime');
+  check(now - room.lastFlipAt >= LIMITS.flipGapMs, 'Regarde d’abord la carte.', 'perime');
+  player.ready = value;
+}
+
+/**
+ * Retourne la carte suivante dès que tous les joueurs connectés sont prêts,
+ * sans attendre la fin de l'affichage d'éventuelles cartes montrées.
+ * Renvoie true si une carte a été retournée.
+ */
+function autoFlip(room, now) {
+  if (room.phase !== 'jeu' || room.flipped >= totalCards(room)) return false;
+  const waited = waitedFor(room);
+  if (!waited.length || !waited.every(p => p.ready)) return false;
+  turnOver(room, now);
+  return true;
 }
 
 function cleanSlots(slots) {
@@ -364,11 +412,23 @@ function hidePeek(room, playerId) {
   requirePlayer(room, playerId).peek = null;
 }
 
+const isExpired = (r, now) => r.at + LIMITS.revealMs <= now;
+
+/** Les cartes montrées se recachent seules après un moment. Renvoie true si l'état a changé. */
+function expireReveals(room, now) {
+  const before = room.reveals.length;
+  room.reveals = room.reveals.filter(r => !isExpired(r, now));
+  return room.reveals.length !== before;
+}
+
 /** Montrer à tout le monde, après un « bluff » annoncé à l'oral. */
 function reveal(room, playerId, rawSlots, now) {
   const player = requirePlayer(room, playerId);
   requirePhase(room, 'jeu');
   const slots = cleanSlots(rawSlots);
+  expireReveals(room, now);
+  // Un « bluff » relance la discussion : il faut redire « prêt » ensuite.
+  for (const p of room.players) p.ready = false;
   // Les cartes déjà à l'écran y restent : on ajoute, on ne remplace pas.
   let entry = room.reveals.find(r => r.playerId === playerId);
   if (entry) {
@@ -388,6 +448,7 @@ function reveal(room, playerId, rawSlots, now) {
 /** Recacher des cartes montrées. Elles restent dans la main, à la même place. */
 function hideReveal(room, playerId, targetId, now) {
   requirePlayer(room, playerId);
+  expireReveals(room, now);
   check(playerId === targetId || playerId === room.hostId,
     'Seuls ce joueur et l’hôte peuvent recacher ces cartes.');
   const entry = room.reveals.find(r => r.playerId === targetId);
@@ -454,6 +515,7 @@ function view(room, playerId, now) {
       id: me.id,
       name: me.name,
       memorized: me.memorized,
+      ready: me.ready,
       // La main complète n'est envoyée qu'avant « J'ai mémorisé ».
       hand: room.phase === 'memo' && !me.memorized ? me.hand.slice() : null,
       peek: peeking ? {
@@ -466,6 +528,7 @@ function view(room, playerId, now) {
       name: p.name,
       online: p.online,
       memorized: p.memorized,
+      ready: p.ready,
       cards: room.phase === 'recitation' || showAll
         ? p.hand.map((card, slot) => (showAll || p.shown.has(slot) ? card : null))
         : null,
@@ -473,14 +536,16 @@ function view(room, playerId, now) {
     options: {
       floors: room.phase === 'salon' ? effectiveFloors(room) : room.floors,
       minFloors: LIMITS.minFloors,
-      maxFloors: maxFloorsFor(room.players.length),
+      maxFloors: maxFloorsFor(room.players.length, room.decks),
+      decks: room.decks,
+      maxDecks: LIMITS.maxDecks,
       recitation: room.recitation,
     },
     pyramid,
     flipped: room.flipped,
     total: totalCards(room),
     current,
-    reveals: room.reveals.map(r => {
+    reveals: room.reveals.filter(r => !isExpired(r, now)).map(r => {
       const p = findPlayer(room, r.playerId);
       return {
         id: r.id,
@@ -488,6 +553,8 @@ function view(room, playerId, now) {
         name: p.name,
         cards: r.slots.map(slot => ({ slot, card: p.hand[slot] })),
         holdMs: Math.max(0, r.at + LIMITS.revealHoldMs - now),
+        remainingMs: Math.max(0, r.at + LIMITS.revealMs - now),
+        totalMs: LIMITS.revealMs,
       };
     }),
     flipWaitMs: flipWaitMs(room, now),
@@ -500,7 +567,7 @@ module.exports = {
   LIMITS, DECK, GameError,
   maxFloorsFor, cleanName, randomCode,
   createRoom, join, leave, kick, claimHost, canClaimHost,
-  setOptions, start, memorized, arrange, flip, peek, hidePeek,
+  setOptions, start, memorized, arrange, flip, setReady, autoFlip, expireReveals, peek, hidePeek,
   reveal, hideReveal, advance, recite, backToLobby,
   view, findPlayer, findByToken,
 };

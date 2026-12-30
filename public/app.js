@@ -42,6 +42,7 @@ const ui = {
   peekUntil: 0,
   flipAt: 0,
   holdUntil: new Map(),
+  revealEnd: new Map(),           // id d'une révélation -> heure à laquelle elle se recache
   flipShownAt: 0,
 };
 
@@ -63,13 +64,14 @@ function h(tag, props, ...children) {
   return el;
 }
 
-function button(label, onclick, { kind = '', disabled = false, k, countdown } = {}) {
+function button(label, onclick, { kind = '', disabled = false, k, countdown, title } = {}) {
   // countdown : { id: 'peek' ou numéro de révélation, text: libellé sans le temps }
   return h('button', {
     type: 'button',
     class: `bouton ${kind}`,
     disabled: disabled || ui.busy,
     'data-k': k || label,
+    'aria-label': title,
     'data-countdown': countdown && countdown.id,
     'data-text': countdown && countdown.text,
     onclick,
@@ -110,6 +112,23 @@ function toast(text, kind = '', ms = 3500) {
   $toasts.append(el);
   while ($toasts.children.length > 3) $toasts.firstChild.remove();
   setTimeout(() => el.remove(), ms);
+}
+
+/** Vibration (Android) ; sans effet là où le navigateur ne la gère pas, comme sur iPhone. */
+function buzz(pattern) {
+  try { if (navigator.vibrate) navigator.vibrate(pattern); } catch { /* facultatif */ }
+}
+
+/** Éclair doré sur les bords de l'écran : prévient aussi les téléphones qui ne vibrent pas. */
+function flash() {
+  let el = document.getElementById('eclair');
+  if (!el) {
+    el = h('div', { id: 'eclair', 'aria-hidden': 'true' });
+    document.body.append(el);
+  }
+  el.classList.remove('on');
+  void el.offsetWidth;
+  el.classList.add('on');
 }
 
 const plural = (n, word) => `${n} ${word}${n > 1 ? 's' : ''}`;
@@ -292,10 +311,16 @@ function applyState(state) {
   }
   if (before && before.flipped !== state.flipped) {
     ui.selected.clear();
-    if (state.flipped > before.flipped) ui.flipShownAt = now;
+    if (state.flipped > before.flipped) {
+      ui.flipShownAt = now;
+      buzz([180, 70, 180]);
+      flash();
+    }
   }
   const known = new Set(before ? before.reveals.map(r => r.id) : []);
-  if (state.reveals.some(r => !known.has(r.id))) ui.sheet = null;
+  const fresh = state.reveals.filter(r => !known.has(r.id));
+  if (fresh.length) ui.sheet = null;
+  if (before && fresh.some(r => r.playerId !== state.you.id)) buzz(70);
   // Les annonces d'arrivée ne doivent pas masquer la table.
   if (before && before.phase !== state.phase) {
     $toasts.querySelectorAll('.toast:not(.alerte):not(.probleme)').forEach(el => el.remove());
@@ -305,6 +330,7 @@ function applyState(state) {
   ui.peekUntil = state.you.peek ? now + state.you.peek.remainingMs : 0;
   ui.flipAt = now + state.flipWaitMs;
   ui.holdUntil = new Map(state.reveals.map(r => [r.id, now + r.holdMs]));
+  ui.revealEnd = new Map(state.reveals.map(r => [r.id, now + r.remainingMs]));
 
   const newest = state.events.length ? state.events[state.events.length - 1].id : 0;
   if (ui.lastEvent !== null) {
@@ -368,6 +394,11 @@ function swapCard(slot) {
 
 const selectedSlots = () => [...ui.selected].sort((a, b) => a - b);
 
+function chosenNumbers(slots) {
+  const n = slots.map(s => s + 1);
+  return n.length === 1 ? String(n[0]) : `${n.slice(0, -1).join(', ')} et ${n[n.length - 1]}`;
+}
+
 function slotsText(slots) {
   const n = slots.map(s => s + 1);
   if (n.length === 1) return `la carte ${n[0]}`;
@@ -390,16 +421,6 @@ function askPeek() {
     text: `Ça te coûte ${cost}, et tout le monde sera prévenu.`,
     confirm: `Regarder pour ${cost}`,
     run: () => sendSelection('regarder'),
-  });
-}
-
-function askReveal() {
-  const slots = selectedSlots();
-  ask({
-    title: `Montrer ${slotsText(slots)} à tout le monde ?`,
-    text: 'Vérifie les numéros : une carte montrée ne peut pas être reprise.',
-    confirm: 'Montrer à tous',
-    run: () => sendSelection('montrer'),
   });
 }
 
@@ -512,13 +533,20 @@ function playerList() {
     h('li', { class: p.online ? '' : 'absent' },
       h('span', { class: 'nom' }, p.name, p.id === S.you.id ? ' (toi)' : ''),
       !p.online && h('span', { class: 'etiquette' }, 'déconnecté'),
+      S.reveals.some(r => r.playerId === p.id) && h('span', { class: 'etiquette' }, 'montre ses cartes'),
+      S.phase === 'jeu' && p.online && p.ready && h('span', { class: 'etiquette' }, 'prêt'),
       p.id === S.hostId && h('span', { class: 'etiquette' }, 'hôte'),
       isHost() && p.id !== S.you.id &&
         button('Retirer', () => askKick(p), { kind: 'petit', k: `retirer-${p.id}` }))));
 }
 
 function lobbyScreen() {
-  const { floors, minFloors, maxFloors, recitation } = S.options;
+  const { floors, minFloors, maxFloors, decks, maxDecks, recitation } = S.options;
+  // Réglage chiffré : l'hôte a les boutons, les autres voient seulement la valeur.
+  const stepper = (label, name, value, min, max, keys) => h('div', { class: 'compteur' },
+    isHost() && button('−', () => act('options', { [name]: value - 1 }), { disabled: value <= min, k: keys[0], title: `Moins : ${label}` }),
+    h('output', { 'data-k': keys[2] }, String(value)),
+    isHost() && button('+', () => act('options', { [name]: value + 1 }), { disabled: value >= max, k: keys[1], title: `Plus : ${label}` }));
   const cards = floors * (floors + 1) / 2;
   const alone = S.players.length < 2;
   const host = S.players.find(p => p.id === S.hostId);
@@ -533,12 +561,14 @@ function lobbyScreen() {
       h('div', null,
         h('h3', null, 'Étages de la pyramide'),
         h('p', { class: 'discret' }, `${cards} cartes. Maximum ${maxFloors} étages à ${plural(S.players.length, 'joueur')}.`)),
-      isHost()
-        ? h('div', { class: 'compteur' },
-          button('−', () => act('options', { floors: floors - 1 }), { disabled: floors <= minFloors, k: 'moins' }),
-          h('output', { 'aria-label': 'étages' }, String(floors)),
-          button('+', () => act('options', { floors: floors + 1 }), { disabled: floors >= maxFloors, k: 'plus' }))
-        : h('div', { class: 'compteur' }, h('output', null, String(floors)))),
+      stepper('étages', 'floors', floors, minFloors, maxFloors, ['moins', 'plus', 'etages'])),
+    h('section', { class: 'reglage' },
+      h('div', null,
+        h('h3', null, 'Paquets de cartes'),
+        h('p', { class: 'discret' }, decks > 1
+          ? `${decks * 52} cartes mélangées. Une même carte peut sortir ${decks} fois.`
+          : '52 cartes, toutes différentes.')),
+      stepper('paquets', 'decks', decks, 1, maxDecks, ['paquet-moins', 'paquet-plus', 'paquets'])),
     h('label', { class: 'interrupteur' },
       h('span', null, h('strong', { class: 'titre-reglage' }, 'Récitation à la fin'),
         h('span', { class: 'discret' }, 'Chacun redit ses 4 cartes de mémoire.')),
@@ -600,6 +630,7 @@ function handPanel() {
   const ready = S.players.filter(p => p.memorized).length;
   let hint;
   let actions = null;
+  let readyButton = null;
 
   if (memorising) {
     hint = ui.memoShown
@@ -618,14 +649,26 @@ function handPanel() {
       hint = `${ready} sur ${S.players.length} prêts. Touche une carte si tu veux la revoir.`;
       actions = peekButton;
     } else {
+      const online = S.players.filter(p => p.online);
+      const waitingFor = online.filter(p => !p.ready).map(p => p.name);
       hint = n
-        ? `Choix : ${slotsText(selectedSlots())}.`
-        : done && !isHost()
-          ? 'Dernière carte. L’hôte passera à la suite.'
-          : 'Touche une carte pour la montrer ou la revoir.';
+        ? `${n > 1 ? 'Cartes' : 'Carte'} ${chosenNumbers(selectedSlots())} ${n > 1 ? 'choisies' : 'choisie'}.`
+        : done
+          ? isHost() ? 'Dernière carte retournée.' : 'Dernière carte. L’hôte passera à la suite.'
+          : S.you.ready
+            ? waitingFor.length ? `On attend : ${waitingFor.join(', ')}.` : 'Carte suivante…'
+            : 'Touche une carte pour la montrer ou la revoir.';
       actions = h('div', { class: 'duo' },
         peekButton,
-        button('Montrer à tous', askReveal, { disabled: !n, k: 'montrer' }));
+        button(n > 1 ? `Montrer les ${n}` : 'Montrer à tous', () => sendSelection('montrer'), { disabled: !n, k: 'montrer' }));
+      if (!done) {
+        const count = `${online.length - waitingFor.length}/${online.length}`;
+        readyButton = button(
+          S.you.ready ? `Prêt ✓ ${count} · annuler` : isHost() ? `Prêt (${count})` : `Prêt pour la suite (${count})`,
+          () => act('pret', { expected: S.flipped, value: !S.you.ready }),
+          { kind: S.you.ready ? '' : 'principal', k: 'pret' });
+        readyButton.setAttribute('aria-pressed', String(S.you.ready));
+      }
     }
   }
 
@@ -636,8 +679,8 @@ function handPanel() {
       hostAction = button('Retourner la première carte', askFirstFlip,
         { kind: ready === S.players.length ? 'principal' : '', k: 'premiere' });
     } else if (!done) {
-      hostAction = button('Carte suivante', () => act('retourner', { expected: S.flipped }),
-        { kind: 'principal', disabled: waiting, k: 'suivante' });
+      hostAction = button('Passer sans attendre', () => act('retourner', { expected: S.flipped }),
+        { disabled: waiting, k: 'suivante' });
     } else {
       hostAction = button(S.options.recitation ? 'Passer à la récitation' : 'Terminer la partie',
         askAdvance, { kind: 'principal', disabled: waiting, k: 'avancer' });
@@ -650,7 +693,9 @@ function handPanel() {
         { selectable: !memorising, swappable: memorising && ui.memoShown }))),
     h('p', { class: 'consigne' }, hint),
     actions,
-    hostAction && h('div', { class: 'hote-action' }, hostAction));
+    // En jeu : « Prêt » pour tous, et l'hôte garde un moyen de forcer la suite.
+    readyButton && (hostAction ? h('div', { class: 'duo' }, readyButton, hostAction) : readyButton),
+    !readyButton && hostAction && h('div', { class: 'hote-action' }, hostAction));
 }
 
 function tableScreen() {
@@ -667,7 +712,8 @@ function tableScreen() {
         h('strong', null, current ? `Étage ${current.row + 1}` : `${S.pyramid.length} étages`),
         h('span', { class: 'discret' }, current ? `carte ${S.flipped} sur ${S.total}` : `${S.total} cartes`)),
       hidden && h('div', { class: 'rappel' },
-        button('Cartes montrées', () => { ui.dismissed.clear(); render(); }, { kind: 'petit principal', k: 'rappel' })),
+        button(`Montré par ${S.reveals.map(r => (r.playerId === S.you.id ? 'toi' : r.name)).join(', ')}`,
+          () => { ui.dismissed.clear(); render(); }, { kind: 'petit principal', k: 'rappel' })),
       pyramidEl()),
     handPanel());
 }
@@ -727,21 +773,31 @@ function sheet(label, ...content) {
 
 function revealSheet() {
   if (!S.reveals.some(r => !ui.dismissed.has(r.id))) return null;
+  // Les cartes de ce joueur d'abord, puis dans l'ordre où elles ont été montrées.
+  const list = [...S.reveals].sort((a, b) =>
+    (b.playerId === S.you.id) - (a.playerId === S.you.id) || a.id - b.id);
+  const several = list.length > 1;
   return sheet('Cartes montrées',
-    S.reveals.map(r => {
+    list.map(r => {
       const mine = r.playerId === S.you.id;
       const until = ui.holdUntil.get(r.id) || 0;
       const waiting = until > Date.now();
       const label = mine ? 'Recacher mes cartes' : `Recacher les cartes de ${r.name}`;
-      return h('section', { class: 'montre' },
+      const left = Math.max(0, (ui.revealEnd.get(r.id) || 0) - Date.now());
+      const fill = h('span');
+      fill.style.setProperty('--from', String(Math.min(1, left / r.totalMs)));
+      fill.style.setProperty('animation-duration', `${left}ms`);
+      return h('section', { class: `montre ${several ? 'serre' : ''}` },
         h('h2', null, mine ? 'Tu montres' : `${r.name} montre`),
         h('div', { class: 'cartes-main' }, r.cards.map(c =>
           h('div', { class: 'emplacement' }, cardEl(c.card), h('span', { class: 'numero' }, `carte ${c.slot + 1}`)))),
+        h('div', { class: 'minuteur', 'aria-hidden': 'true' }, fill),
         (mine || isHost()) && button(
           waiting ? `${label} (${secondsLeft(until)} s)` : label,
           () => act('recacher', { target: r.playerId }),
           { kind: 'petit', disabled: waiting, k: `recacher-${r.playerId}`, countdown: waiting ? { id: r.id, text: label } : undefined }));
     }),
+    h('p', { class: 'consigne' }, 'Retiens bien : ces cartes restent à leur place dans la main.'),
     button('Fermer', () => { S.reveals.forEach(r => ui.dismissed.add(r.id)); render(); },
       { kind: 'principal', k: 'fermer-montre' }));
 }
@@ -765,9 +821,10 @@ function menuSheet() {
       h('h2', null, 'Comment on joue'),
       h('ol', { class: 'regles' },
         h('li', null, 'Chacun reçoit 4 cartes cachées, rangées du 2 à l’As. On peut les échanger avant de les mémoriser avec leur place.'),
-        h('li', null, 'L’hôte retourne la pyramide, de bas en haut.'),
+        h('li', null, 'L’hôte retourne la première carte, puis la pyramide se retourne de bas en haut.'),
         h('li', null, '« Je l’ai » et le compte des gorgées se font à voix haute.'),
-        h('li', null, 'Si quelqu’un dit « bluff », touche la ou les cartes concernées, puis « Montrer à tous ». Elles restent ensuite dans ta main, à la même place.'),
+        h('li', null, 'Si quelqu’un dit « bluff », touche la ou les cartes concernées, puis « Montrer à tous ». Elles se recachent seules après 10 secondes et restent dans ta main, à la même place.'),
+        h('li', null, 'Quand chacun a fini de discuter, tout le monde touche « Prêt » : la carte suivante se retourne dès que le dernier est prêt, et les téléphones vibrent.'),
         h('li', null, 'Revoir une carte coûte 1 gorgée par carte, et tout le monde est prévenu.'),
         h('li', null, 'À la fin, si la récitation est activée, chacun redit ses cartes avant de les retourner.')),
       button('Fermer', close, { kind: 'principal', k: 'fermer' }));

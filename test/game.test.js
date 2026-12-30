@@ -34,12 +34,15 @@ test('chaque carte du paquet a son image', () => {
 });
 
 test('taille maximale de la pyramide selon le nombre de joueurs', () => {
-  assert.deepEqual([2, 3, 4, 5, 6, 7, 8].map(g.maxFloorsFor), [8, 8, 8, 7, 7, 6, 5]);
+  assert.deepEqual([2, 3, 4, 5, 6, 7, 8].map(n => g.maxFloorsFor(n, 1)), [8, 8, 8, 7, 7, 6, 5]);
+  for (const decks of [2, 3, 4]) {
+    assert.ok([2, 3, 4, 5, 6, 7, 8].every(n => g.maxFloorsFor(n, decks) === 8));
+  }
 });
 
 test('la donne utilise des cartes toutes différentes, pour toutes les tailles', () => {
   for (let players = 2; players <= 8; players++) {
-    for (let floors = 2; floors <= g.maxFloorsFor(players); floors++) {
+    for (let floors = 2; floors <= g.maxFloorsFor(players, 1); floors++) {
       const { room } = started(players, floors);
       const cards = [...room.players.flatMap(p => p.hand), ...room.pyramid.flat()];
       assert.equal(cards.length, 4 * players + floors * (floors + 1) / 2);
@@ -224,9 +227,9 @@ test('montrer : visible de tous, seulement les cartes choisies, puis la main est
   g.reveal(t.room, p.id, [1], tick(500));                     // ajout, sans retirer la première
   assert.deepEqual(t.room.reveals[0].slots, [1, 3]);
   refuses(() => g.hideReveal(t.room, p.id, p.id, now), /temps/);
-  refuses(() => g.hideReveal(t.room, t.ids[2], p.id, tick()), /Seuls/);
+  refuses(() => g.hideReveal(t.room, t.ids[2], p.id, tick(10)), /Seuls/);
   refuses(() => g.flip(t.room, t.host, 1, t.room.reveals[0].at + 100), /Attends/);
-  g.hideReveal(t.room, p.id, p.id, tick());
+  g.hideReveal(t.room, p.id, p.id, tick(4000));
   assert.equal(t.room.reveals.length, 0);
   assert.deepEqual(p.hand, hand);
   assert.ok(t.room.events.every(e => hand.every(c => !e.text.includes(c))));
@@ -299,4 +302,174 @@ test('le journal reste limité', () => {
   g.memorized(t.room, t.host);
   for (let i = 0; i < 100; i++) { g.peek(t.room, t.host, [0], tick()); }
   assert.equal(t.room.events.length, L.events);
+});
+
+const online = room => room.players.forEach(p => { p.online = true; });
+
+test('prêt : la carte suivante se retourne quand le dernier joueur est prêt', () => {
+  const t = started(3, 3);
+  online(t.room);
+  const [a, b, c] = t.ids;
+  refuses(() => g.setReady(t.room, a, 0, true, tick()), /moment/);            // pas encore en jeu
+  g.flip(t.room, t.host, 0, tick());
+  refuses(() => g.setReady(t.room, a, 1, true, t.room.lastFlipAt + 100), /Regarde/);
+  g.setReady(t.room, a, 1, true, tick());
+  g.setReady(t.room, b, 1, true, now);
+  assert.equal(g.autoFlip(t.room, now), false);
+  assert.deepEqual(g.view(t.room, c, now).players.map(p => p.ready), [true, true, false]);
+  g.setReady(t.room, b, 1, false, now);                                          // on peut annuler
+  g.setReady(t.room, c, 1, true, now);
+  assert.equal(g.autoFlip(t.room, now), false);
+  g.setReady(t.room, b, 1, true, now);
+  assert.equal(g.autoFlip(t.room, tick(10)), true);
+  assert.equal(t.room.flipped, 2);
+  assert.ok(t.room.players.every(p => !p.ready));
+  assert.equal(g.autoFlip(t.room, now), false);                                  // rien à refaire
+});
+
+test('prêt : demandes périmées, invalides ou hors jeu refusées', () => {
+  const t = started(2, 2);
+  online(t.room);
+  g.flip(t.room, t.host, 0, tick());
+  refuses(() => g.setReady(t.room, t.ids[1], 0, true, tick()), /changé/);      // arrivée après la carte suivante
+  refuses(() => g.setReady(t.room, t.ids[1], 1, 'oui', now));
+  refuses(() => g.setReady(t.room, t.ids[1], 1, undefined, now));
+  assert.ok(t.room.players.every(p => !p.ready));
+  for (let i = 1; i < 3; i++) g.flip(t.room, t.host, i, tick());
+  refuses(() => g.setReady(t.room, t.ids[1], 3, true, tick()), /dernière/);
+  assert.equal(g.autoFlip(t.room, now), false);
+});
+
+test('prêt : on n’attend que les joueurs connectés', () => {
+  const t = started(3, 3);
+  online(t.room);
+  g.flip(t.room, t.host, 0, tick());
+  const [a, b, c] = t.room.players;
+  g.setReady(t.room, a.id, 1, true, tick());
+  g.setReady(t.room, b.id, 1, true, now);
+  assert.equal(g.autoFlip(t.room, now), false);
+  c.online = false;                                                               // le dernier se déconnecte
+  assert.equal(g.autoFlip(t.room, tick(10)), true);
+  assert.equal(t.room.flipped, 2);
+  [a, b].forEach(p => { p.online = false; });
+  g.flip(t.room, t.host, 2, tick());
+  assert.equal(g.autoFlip(t.room, now), false);                                   // personne en ligne : rien
+});
+
+test('prêt : un départ ou une exclusion peut déclencher la suite', () => {
+  const t = started(3, 3);
+  online(t.room);
+  g.flip(t.room, t.host, 0, tick());
+  g.setReady(t.room, t.ids[0], 1, true, tick());
+  g.setReady(t.room, t.ids[1], 1, true, now);
+  g.kick(t.room, t.host, t.ids[2]);
+  assert.equal(g.autoFlip(t.room, now), true);
+  assert.equal(t.room.flipped, 2);
+});
+
+test('montrer des cartes annule les « prêt » et ne bloque pas la suite', () => {
+  const t = started(2, 3);
+  online(t.room);
+  g.flip(t.room, t.host, 0, tick());
+  g.setReady(t.room, t.ids[0], 1, true, tick());
+  g.reveal(t.room, t.ids[1], [0], now);
+  assert.ok(t.room.players.every(p => !p.ready));
+  g.setReady(t.room, t.ids[0], 1, true, now);
+  g.setReady(t.room, t.ids[1], 1, true, now);
+  assert.equal(g.autoFlip(t.room, now + 100), true);                              // sans attendre l'affichage
+  assert.equal(t.room.reveals.length, 0);
+});
+
+test('les cartes montrées se recachent seules, et on peut les remontrer ensuite', () => {
+  const t = started(2, 3);
+  g.flip(t.room, t.host, 0, tick());
+  const p = t.room.players[1];
+  const at = tick();
+  g.reveal(t.room, p.id, [1], at);
+  const v1 = g.view(t.room, t.host, at + 1000).reveals[0];
+  assert.equal(v1.remainingMs, L.revealMs - 1000);
+  assert.equal(v1.totalMs, L.revealMs);
+  assert.equal(g.view(t.room, t.host, at + L.revealMs - 1).reveals.length, 1);
+  assert.equal(g.view(t.room, t.host, at + L.revealMs).reveals.length, 0);        // même sans purge
+  assert.equal(g.expireReveals(t.room, at + L.revealMs), true);
+  assert.equal(t.room.reveals.length, 0);
+  assert.equal(g.expireReveals(t.room, at + L.revealMs), false);
+  g.reveal(t.room, p.id, [1], at + L.revealMs);                                  // la même carte, de nouveau
+  assert.equal(t.room.reveals.length, 1);
+  assert.match(t.room.events.at(-1).text, /montre la carte 2$/);
+  // Une carte montrée expirée n'empêche pas la suivante d'être montrée avec les autres
+  const later2 = at + L.revealMs + 500;
+  g.reveal(t.room, p.id, [3], later2);
+  assert.deepEqual(t.room.reveals[0].slots, [1, 3]);
+  assert.equal(g.view(t.room, t.host, later2).reveals[0].remainingMs, L.revealMs);
+});
+
+const dealt = room => [...room.players.flatMap(p => p.hand), ...room.pyramid.flat()];
+const counts = cards => cards.reduce((m, c) => m.set(c, (m.get(c) || 0) + 1), new Map());
+
+test('plusieurs paquets : donne complète, jamais plus d’exemplaires que de paquets', () => {
+  for (let decks = 1; decks <= L.maxDecks; decks++) {
+    let highest = 0;
+    for (let i = 0; i < 200; i++) {
+      const t = table(8);
+      g.setOptions(t.room, t.host, { decks });
+      g.setOptions(t.room, t.host, { floors: g.maxFloorsFor(8, decks) });
+      g.start(t.room, t.host);
+      const cards = dealt(t.room);
+      const floors = decks === 1 ? 5 : 8;
+      assert.equal(cards.length, 32 + floors * (floors + 1) / 2);
+      highest = Math.max(highest, ...counts(cards).values());
+    }
+    assert.equal(highest, decks);      // atteint, mais jamais dépassé
+  }
+});
+
+test('mélange : chaque carte a la même chance de sortir', () => {
+  for (const decks of [1, 3]) {
+    const seen = new Map(g.DECK.map(c => [c, 0]));
+    const rounds = 6000;
+    const t = table(2);
+    g.setOptions(t.room, t.host, { decks, floors: 2 });
+    for (let i = 0; i < rounds; i++) {
+      g.start(t.room, t.host);
+      for (const c of dealt(t.room)) seen.set(c, seen.get(c) + 1);
+      g.backToLobby(t.room, t.host);
+    }
+    const expected = rounds * 11 / 52;
+    const chi2 = [...seen.values()].reduce((sum, n) => sum + (n - expected) ** 2 / expected, 0);
+    assert.ok(chi2 < 120, `khi-deux ${chi2.toFixed(1)}`);      // 51 degrés de liberté
+  }
+});
+
+test('ranger une main qui contient deux fois la même carte', () => {
+  const t = started(2, 2);
+  const [, p] = t.room.players;
+  const [x, y, z] = g.DECK;
+  p.hand = [x, x, y, z];
+  g.arrange(t.room, p.id, [x, y, x, z]);
+  assert.deepEqual(p.hand, [x, y, x, z]);
+  for (const bad of [[x, y, y, z], [x, x, x, z], [x, y, z], [x, y, x, z, z], [x, y, x, null], [x, y, x, [z]], [`${x},${y}`, x, z]]) {
+    refuses(() => g.arrange(t.room, p.id, bad), /impossible/);
+  }
+  assert.deepEqual(p.hand, [x, y, x, z]);
+});
+
+test('réglage des paquets : limites, hôte, et étages ramenés au possible', () => {
+  const t = table(8);
+  refuses(() => g.setOptions(t.room, t.ids[1], { decks: 2 }), /hôte/);
+  for (const decks of [0, 5, 1.5, '2', null, NaN]) refuses(() => g.setOptions(t.room, t.host, { decks }));
+  refuses(() => g.setOptions(t.room, t.host, { floors: 8 }));
+  g.setOptions(t.room, t.host, { decks: 2 });
+  g.setOptions(t.room, t.host, { floors: 8 });
+  assert.equal(g.view(t.room, t.host, now).options.floors, 8);
+  g.setOptions(t.room, t.host, { decks: 1 });                       // moins de cartes : la pyramide rétrécit
+  const o = g.view(t.room, t.host, now).options;
+  assert.deepEqual([o.floors, o.maxFloors, o.decks], [5, 5, 1]);
+  refuses(() => g.setOptions(t.room, t.host, { decks: 3, recitation: 'non' }));
+  assert.equal(t.room.decks, 1);                                    // réglage refusé : rien n'a changé
+  g.setOptions(t.room, t.host, { decks: 3 });
+  g.start(t.room, t.host);
+  refuses(() => g.setOptions(t.room, t.host, { decks: 1 }), /moment/);
+  g.backToLobby(t.room, t.host);
+  assert.equal(t.room.decks, 3);                                    // gardé pour la partie suivante
 });

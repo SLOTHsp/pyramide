@@ -40,19 +40,25 @@ C'est le lien à envoyer à tes amis.
 
 1. Une personne entre son prénom et touche **Créer une partie** : elle devient l'hôte.
 2. Elle touche **Envoyer le lien aux amis**. Chacun entre son prénom et rejoint (2 à 8 joueurs).
-3. L'hôte choisit les étages, active ou non la récitation, puis distribue.
+3. L'hôte choisit les étages et le nombre de paquets (1 à 4), active ou non la récitation, puis distribue.
 4. Chacun regarde ses 4 cartes, rangées du 2 à l'As. Pour changer l'ordre, touche deux cartes : elles s'échangent. Mémorise leur place, puis touche **J'ai mémorisé** (l'ordre est alors fixé).
-5. L'hôte retourne la pyramide de bas en haut. « Je l'ai », « bluff » et les gorgées se disent à voix haute.
-6. Après un « bluff » : touche la ou les cartes, puis **Montrer à tous**. Elles restent ensuite dans ta main, à la même place.
-7. **Regarder** une de ses cartes coûte 1 gorgée par carte, et tout le monde est prévenu.
-8. À la fin, chacun annonce ses cartes puis les retourne.
+5. L'hôte retourne la première carte. « Je l'ai », « bluff » et les gorgées se disent à voix haute.
+6. Après un « bluff » : touche la ou les cartes, puis **Montrer à tous**. Tout le monde les voit pendant 10 secondes, puis elles se recachent toutes seules (le propriétaire ou l'hôte peut les recacher dès 4 secondes). Elles restent dans ta main, à la même place. Montrer des cartes remet tous les « Prêt » à zéro.
+7. Quand la discussion est finie, **chacun touche « Prêt »** : la carte suivante se retourne dès que le dernier joueur connecté est prêt, et les téléphones vibrent. On peut annuler son « Prêt », et l'hôte garde **Passer sans attendre** si quelqu'un traîne.
+8. **Regarder** une de ses cartes coûte 1 gorgée par carte, et tout le monde est prévenu.
+9. À la fin, chacun annonce ses cartes puis les retourne.
 
 | Joueurs | 2 à 4 | 5 et 6 | 7 | 8 |
 |---|---|---|---|---|
-| Étages maximum | 8 | 7 | 6 | 5 |
+| Étages maximum avec 1 paquet | 8 | 7 | 6 | 5 |
+| Étages maximum avec 2 paquets ou plus | 8 | 8 | 8 | 8 |
+
+Avec plusieurs paquets, une même carte peut sortir plusieurs fois, et un joueur peut avoir deux cartes identiques.
 
 ## Bon à savoir
 
+- La vibration marche sur la plupart des téléphones Android. Les iPhone ne la permettent pas : à la place, l'écran fait un bref éclair doré à chaque carte retournée.
+- Un joueur déconnecté n'est pas attendu pour le « Prêt » ; s'il revient, il doit le toucher à son tour.
 - Page fermée ou rechargée : rouvre le lien, tu retrouves ta place.
 - Changement de téléphone ou de navigateur : rejoins avec le même prénom et le même code, après quelques secondes. Toute personne ayant le code peut faire de même avec le prénom d'un joueur déconnecté ; les autres en sont informés.
 - Hôte déconnecté depuis 20 secondes : un autre joueur peut prendre sa place.
