@@ -54,7 +54,7 @@ const sortCards = cards => cards.slice().sort((a, b) => cardStrength(a) - cardSt
 
 /** Deux fois plus d'animaux que de joueurs : chacun a toujours le choix. */
 const ANIMALS = Object.freeze(['🦊', '🐼', '🐸', '🐵', '🦁', '🐯', '🐨', '🐷', '🐙', '🦄', '🐺', '🐔', '🐧', '🦉', '🐢', '🦈']);
-const REACTIONS = Object.freeze(['😂', '😱', '🤥', '👏', '🔥', '🍻']);
+const REACTIONS = Object.freeze(['😂', '😱', '🤥', '👏', '🔥', '🍻', '😭']);
 
 class GameError extends Error {
   constructor(message, code = 'refus') {

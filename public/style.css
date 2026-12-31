@@ -168,7 +168,8 @@ h3 { font-size: 1rem; font-weight: 800; }
   .table .scene { margin-bottom: 20px; }
   .main-joueur .siege .avatar { --t: min(30px, 8.4vw); }
   .feuille .pied-montre { flex-direction: row; gap: 6px; }
-  .feuille .pied-montre .reactions { flex: 1; padding: 0 2px; gap: 0; }
+  .feuille .pied-montre .reactions { flex: 1; min-width: 0; padding: 0 2px; gap: 0; }
+  .feuille .pied-montre .reaction { font-size: min(1.6rem, 6.4vw); }
   .feuille .pied-montre .bouton { width: auto; padding-inline: 10px; }
   .feuille:has(.serre) { max-height: 97vh; max-height: 97dvh; padding: 10px 16px; gap: 8px; }
   .feuille:has(.serre) > .consigne { display: none; }

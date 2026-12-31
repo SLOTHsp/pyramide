@@ -659,7 +659,7 @@ function homeScreen() {
     h('div', { class: 'separation formulaire' }, button('Créer une partie', create)));
 }
 
-const REACTION_NAMES = ['Mort de rire', 'Choqué', 'Menteur', 'Bravo', 'En feu', 'Santé'];
+const REACTION_NAMES = ['Mort de rire', 'Choqué', 'Menteur', 'Bravo', 'En feu', 'Santé', 'En pleurs'];
 
 function reactionBar(kind) {
   return h('div', { class: `reactions ${kind}`, role: 'group', 'aria-label': 'Réactions' },

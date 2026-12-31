@@ -509,7 +509,7 @@ test('réactions : relayées sans changer la partie, et limitées', () => {
   assert.deepEqual(g.react(t.room, t.host, 2, tick()), { playerId: t.host, reaction: 2 });
   refuses(() => g.react(t.room, t.host, 2, now + 100), /Doucement/);
   g.react(t.room, t.ids[1], 0, now + 100);                                      // chacun sa limite
-  for (const bad of [-1, 6, '0', null, undefined, 0.5]) refuses(() => g.react(t.room, t.host, bad, now + 5000), /inconnue/);
+  for (const bad of [-1, g.REACTIONS.length, '0', null, undefined, 0.5]) refuses(() => g.react(t.room, t.host, bad, now + 5000), /inconnue/);
   assert.equal(JSON.stringify(g.view(t.room, t.ids[1], now - 60_000)), before);
   const from = tick();
   let sent = 0;
